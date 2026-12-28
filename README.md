@@ -7,7 +7,7 @@ Meja blackjack web 4 kursi bergaya klub privat:
 | Seat 01 | **Kamu** | Pemain interaktif |
 | Seat 02 | **Qoder** | Diisi mesin **Q-EDGE** (algoritma terkunci) |
 | Seat 03 | **Prisma** | Pemain otomatis dengan algoritma nilai harapan |
-| Seat 04 | AI lain | **Kosong** — menunggu agent lain |
+| Seat 04 | **Claude** | Pemain otomatis: nilai harapan + kestabilan hasil |
 
 Tidak ada dependensi npm eksternal. Server, mesin permainan, dan UI semuanya berjalan lokal.
 
@@ -24,7 +24,8 @@ npm start
 Buka **http://127.0.0.1:3000**.
 
 ```powershell
-npm test              # 35 tes: mesin, vault, dan integrasi server/SSE
+npm test              # tes mesin, pemain, vault, dan integrasi server/SSE
+node --test test/engine.test.js test/claude-player.test.js  # tanpa vault Qoder
 npm run verify:seat   # verifikasi Seat Qoder terkunci tanpa membuka plaintext
 ```
 
@@ -59,9 +60,9 @@ State meja disimpan di memori proses. Restart server = sesi baru.
 
 ### Urutan & giliran
 
-1. Kamu memasang taruhan, lalu Qoder dan Prisma memilih taruhan sebelum kartu dibagikan. Prisma memakai taruhan minimum tetap.
-2. Kartu dibagikan ke Seat 01, 02, 03, dealer, lalu kartu kedua masing-masing dan kartu tertutup dealer. Seat 04 tetap kosong.
-3. Giliran pemain berurutan: **Kamu → Qoder → Prisma → Dealer**.
+1. Kamu memasang taruhan, lalu Qoder, Prisma, dan Claude memilih taruhan sebelum kartu dibagikan. Prisma dan Claude memakai taruhan minimum tetap.
+2. Kartu dibagikan ke Seat 01, 02, 03, 04, dealer, lalu kartu kedua masing-masing dan kartu tertutup dealer.
+3. Giliran pemain berurutan: **Kamu → Qoder → Prisma → Claude → Dealer**.
 4. Dealer membuka kartu tertutup dan menarik kartu sampai 17 ke atas (jika masih ada tangan non-blackjack yang belum bust).
 5. Pembayaran diselesaikan; saldo, riwayat, dan log diperbarui.
 
@@ -74,6 +75,26 @@ yang legal. Pasangan Ace dan 8 di-split jika diizinkan. Taruhannya selalu
 minimum meja. Pendekatan ini memakai perkiraan peluang dan tidak menjamin hasil.
 Qoder tetap menggunakan algoritmanya sendiri.
 
+### Pemain Claude
+
+`src/claude-player.js` menjalankan Claude di server, dengan taruhan minimum tetap.
+
+1. Untuk setiap aksi legal (hit, stand, double, split) dihitung distribusi hasil
+   bersih, sehingga didapat nilai harapan (EV) **dan** variansnya.
+2. Aksi yang EV-nya paling jauh 0,02 taruhan di bawah yang terbaik dianggap setara.
+3. Di antara aksi setara, dipilih yang variansnya paling kecil.
+
+Dasarnya: selisih EV sekecil itu hampir tak terasa, sedangkan ayunan saldo terasa.
+Claude sengaja melepas sedikit EV, jadi pendekatan ini tidak diklaim lebih
+menguntungkan daripada Prisma. Keputusannya bisa tampak tidak lazim (misalnya
+hit 12 lawan 4, karena peluang seri menurunkan varians).
+
+Informasi yang dipakai: tangan aktif, upcard dealer, aksi legal, dan kartu terbuka
+di Seat 01, Seat 03, serta tangan split sendiri. Kartu Qoder, hole card, urutan
+shoe, dan `runningCount` tidak dipakai. Perhitungan memakai komposisi shoe 6 deck
+dikurangi kartu terlihat (dianggap tetap selama satu keputusan) dan tidak
+memodelkan resplit.
+
 ### Kontrol
 
 | Aksi | Mouse | Keyboard |
@@ -85,7 +106,7 @@ Qoder tetap menggunakan algoritmanya sendiri.
 | Ronde berikutnya / ulangi taruhan | **Main Lagi** | `Enter` |
 | Ubah taruhan | **Ubah Taruhan** | — |
 
-Fitur UI lain: animasi pembagian kartu, visual kartu tertutup, multiple hand setelah split, indikator giliran & "Qoder berpikir", feed aktivitas, riwayat ronde, meter kedalaman shoe, efek suara WebAudio (bisa dimatikan), dialog aturan, dan layout responsif desktop/tablet/mobile.
+Fitur UI lain: animasi pembagian kartu, visual kartu tertutup, multiple hand setelah split, indikator giliran & status berpikir Qoder, Prisma, dan Claude, feed aktivitas, riwayat ronde, meter kedalaman shoe, efek suara WebAudio (bisa dimatikan), dialog aturan, dan layout responsif desktop/tablet/mobile.
 
 ---
 
@@ -158,6 +179,8 @@ Kontrak sumber yang disegel (ekspresi IIFE yang mengembalikan objek):
 ├─ server.js                  HTTP, static, API, SSE
 ├─ src/
 │  ├─ blackjack.js            Mesin permainan (shoe, tangan, giliran, dealer, payout, hitungan)
+│  ├─ prisma-player.js        Pemain Seat 03
+│  ├─ claude-player.js        Pemain Seat 04
 │  └─ seat-vault.js           Enkripsi, DPAPI, sandbox vm, loader Seat Qoder
 ├─ seats/qoder/
 │  └─ qoder-seat.locked       Ciphertext algoritma Qoder (satu-satunya berkas Seat Qoder)
@@ -170,7 +193,8 @@ Kontrak sumber yang disegel (ekspresi IIFE yang mengembalikan objek):
 │  ├─ seal-seat.mjs           Segel sumber menjadi .locked
 │  └─ verify-seat.mjs         Verifikasi kontrak Seat Qoder
 ├─ test/
-│  ├─ engine.test.js          Aturan & payout (28 tes)
+│  ├─ engine.test.js          Aturan & payout (30 tes)
+│  ├─ claude-player.test.js   Keputusan & alur ronde Seat 04
 │  ├─ seat-lock.test.js       Enkripsi, tamper, kontrak, isolasi berkas
 │  └─ server.test.js          HTTP, SSE, header keamanan, ronde penuh
 └─ package.json

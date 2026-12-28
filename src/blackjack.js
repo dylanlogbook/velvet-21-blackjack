@@ -237,15 +237,17 @@ export class Table {
     this.rules = { ...RULES, ...(options.rules || {}) };
     this.ai = options.ai || defaultAi;
     this.prisma = options.prisma || null;
+    this.claude = options.claude || null;
     this.aiDelay = Number.isFinite(options.aiDelay) ? options.aiDelay : 900;
     this.dealerDelay = Number.isFinite(options.dealerDelay) ? options.dealerDelay : 700;
     this.onChange = typeof options.onChange === 'function' ? options.onChange : () => {};
 
     this.seats = createSeats(this.ai);
-    if (this.prisma) {
-      Object.assign(this._seat('ai3'), {
-        name: this.prisma.name,
-        engine: this.prisma.engine,
+    for (const [seatId, player] of [['ai3', this.prisma], ['ai4', this.claude]]) {
+      if (!player) continue;
+      Object.assign(this._seat(seatId), {
+        name: player.name,
+        engine: player.engine,
         type: 'ai',
         active: true,
         bankroll: this.rules.startBankroll,
@@ -547,12 +549,13 @@ export class Table {
     qoder.wager = qBet;
     qoder.bankroll = roundMoney(qoder.bankroll - qBet);
 
-    if (this.prisma) {
-      const seat = this._seat('ai3');
+    for (const [seatId, player] of [['ai3', this.prisma], ['ai4', this.claude]]) {
+      if (!player) continue;
+      const seat = this._seat(seatId);
       if (seat.bankroll < this.rules.minBet) {
         seat.bankroll = roundMoney(seat.bankroll + this.rules.compAmount);
       }
-      const aiBet = normalizeAiBet(this.prisma.decideBet({ minBet: this.rules.minBet }), seat.bankroll, this.rules);
+      const aiBet = normalizeAiBet(player.decideBet({ minBet: this.rules.minBet }), seat.bankroll, this.rules);
       seat.lastBet = aiBet;
       seat.bet = aiBet;
       seat.wager = aiBet;
@@ -693,6 +696,15 @@ export class Table {
     };
   }
 
+  /** Kartu terbuka di kursi lain dan tangan lain: tanpa Qoder, upcard, dan hole card. */
+  _cardsSeenBy(activeHand) {
+    return this.seats
+      .filter((seat) => seat.id !== 'qoder')
+      .flatMap((seat) => seat.hands)
+      .filter((hand) => hand !== activeHand)
+      .flatMap((hand) => hand.cards.map((card) => ({ rank: card.rank, value: card.value })));
+  }
+
   _fallbackAiAction(seat, hand, legal) {
     const value = handValue(hand.cards);
     if (legal.hit && (value.total < 17 || (value.soft && value.total < 18))) return 'hit';
@@ -710,7 +722,7 @@ export class Table {
   _runAiMove() {
     if (this.phase !== 'qoder_turn') return;
     const seat = this._seat(this.activeSeatId);
-    const player = seat?.id === 'ai3' ? this.prisma : this.ai;
+    const player = { ai3: this.prisma, ai4: this.claude }[seat?.id] ?? this.ai;
     const hand = seat?.hands?.[this.activeHandIndex];
     if (!seat || !hand) {
       this._finishSeat(seat || this._seat('you'));
@@ -718,6 +730,11 @@ export class Table {
     }
     const legal = this._legalActions(seat, hand);
     const context = this._aiActionContext(seat, hand, legal);
+    if (seat.id === 'ai4') {
+      // runningCount ikut menghitung kartu tertutup Qoder, jadi tidak diberikan ke Claude.
+      delete context.runningCount;
+      context.seenCards = this._cardsSeenBy(hand);
+    }
     let chosen = null;
     try {
       chosen = normalizeAiAction(player.decideAction(context));

@@ -6,6 +6,7 @@ import { fileURLToPath } from 'node:url';
 
 import { Table, GameError } from './src/blackjack.js';
 import { prismaPlayer } from './src/prisma-player.js';
+import { claudePlayer } from './src/claude-player.js';
 import { loadQoderSeat } from './src/seat-vault.js';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -302,6 +303,7 @@ function start() {
   table = new Table({
     ai: seat,
     prisma: prismaPlayer,
+    claude: claudePlayer,
     onChange: (state) => sendEvent('state', state),
     aiDelay: readDelay('QODER_DELAY_MS', 900),
     dealerDelay: readDelay('DEALER_DELAY_MS', 700),
@@ -323,7 +325,7 @@ function start() {
     console.log('');
     console.log('  VELVET 21 — Private Blackjack Table');
     console.log(`  Buka di browser : http://${displayHost}:${port}`);
-    console.log(`  Seat 01 Kamu · Seat 02 ${seat.name} · Seat 03 Prisma · Seat 04 kosong`);
+    console.log(`  Seat 01 Kamu · Seat 02 ${seat.name} · Seat 03 Prisma · Seat 04 Claude`);
     console.log('');
   });
 }
