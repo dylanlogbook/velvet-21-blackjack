@@ -1,0 +1,230 @@
+<!doctype html>
+<html lang="id">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#07120f">
+  <title>Velvet 21 — Private Blackjack Table</title>
+  <meta name="description" content="Velvet 21: meja blackjack privat 4 kursi. Kamu, Qoder, dan dua kursi yang menunggu AI lain.">
+  <link rel="icon" type="image/svg+xml" href="/favicon.svg">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@0,500;0,600;0,700;1,500;1,600&family=Manrope:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+  <div class="bg-glow bg-glow--one" aria-hidden="true"></div>
+  <div class="bg-glow bg-glow--two" aria-hidden="true"></div>
+  <div class="bg-grain" aria-hidden="true"></div>
+
+  <div class="app">
+    <header class="topbar">
+      <a class="brand" href="/" aria-label="Velvet 21 — beranda">
+        <span class="brand-mark" aria-hidden="true">
+          <svg viewBox="0 0 32 32" fill="none">
+            <path d="M16 2.8 27.2 9v14L16 29.2 4.8 23V9Z" stroke="currentColor" stroke-width="1.4"/>
+            <circle cx="15" cy="15.4" r="5.5" stroke="currentColor" stroke-width="1.8"/>
+            <path d="M18.6 19.1 23 23.8" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/>
+          </svg>
+        </span>
+        <span class="brand-text">
+          <span class="brand-kicker">PRIVATE TABLE · 6 DECK</span>
+          <span class="brand-name">Velvet <em>21</em></span>
+        </span>
+      </a>
+
+      <div class="topbar-center" aria-label="Status meja">
+        <span class="live-pill" id="connectionPill"><span class="live-dot"></span><span id="connectionText">MENYAMBUNG</span></span>
+        <span class="top-chip" id="roundChip">RONDE <b>—</b></span>
+        <span class="top-chip top-chip--hide-sm" id="shoeChip">SHOE <b>312</b></span>
+      </div>
+
+      <div class="topbar-actions">
+        <button class="icon-btn" id="btnSound" type="button" aria-pressed="true" aria-label="Matikan suara" title="Nyalakan atau matikan suara">
+          <svg class="icon-on" viewBox="0 0 20 20" fill="none" aria-hidden="true">
+            <path d="M3.5 8h2.8L10 5v10l-3.7-3H3.5Z" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/>
+            <path d="M12.8 7.6a3.4 3.4 0 0 1 0 4.8M14.9 5.4a6.4 6.4 0 0 1 0 9.2" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>
+          </svg>
+          <svg class="icon-off" viewBox="0 0 20 20" fill="none" aria-hidden="true">
+            <path d="M3.5 8h2.8L10 5v10l-3.7-3H3.5Z" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/>
+            <path d="m13 8 4 4m0-4-4 4" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>
+          </svg>
+          <span id="soundLabel">Suara</span>
+        </button>
+        <button class="icon-btn" id="btnRules" type="button" aria-label="Aturan meja" title="Aturan meja">
+          <svg viewBox="0 0 20 20" fill="none" aria-hidden="true">
+            <circle cx="10" cy="10" r="7" stroke="currentColor" stroke-width="1.5"/>
+            <path d="M10 9v4.2" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/>
+            <circle cx="10" cy="6.4" r=".9" fill="currentColor"/>
+          </svg>
+          <span>Aturan</span>
+        </button>
+      </div>
+    </header>
+
+    <main class="layout">
+      <section class="stage" aria-label="Meja blackjack">
+        <div class="table-rail">
+          <span class="rail-screw rail-screw--tl" aria-hidden="true"></span>
+          <span class="rail-screw rail-screw--tr" aria-hidden="true"></span>
+          <span class="rail-screw rail-screw--bl" aria-hidden="true"></span>
+          <span class="rail-screw rail-screw--br" aria-hidden="true"></span>
+          <div class="felt">
+            <div class="felt-texture" aria-hidden="true"></div>
+            <svg class="felt-arc" viewBox="0 0 900 400" aria-hidden="true">
+              <defs>
+                <path id="feltArcPath" d="M 112 332 Q 450 18 788 332" fill="none"/>
+              </defs>
+              <text>
+                <textPath href="#feltArcPath" startOffset="50%" text-anchor="middle">BLACKJACK PAYS 3 TO 2</textPath>
+              </text>
+            </svg>
+
+            <section class="dealer-zone" aria-label="Dealer">
+              <div class="dealer-head">
+                <span class="dealer-label"><span class="dealer-diamond"></span>DEALER<span class="dealer-diamond"></span></span>
+                <div class="total-badge total-badge--dealer" id="dealerTotal">—</div>
+              </div>
+              <div class="hand-cards dealer-cards" id="dealerCards">
+                <span class="card-ghost" aria-hidden="true"></span>
+                <span class="card-ghost" aria-hidden="true"></span>
+              </div>
+              <div class="dealer-status" id="dealerStatus">Menunggu taruhan</div>
+            </section>
+
+            <section class="center-stage" id="centerStage" data-phase="loading" aria-live="polite">
+              <p class="center-eyebrow" id="centerEyebrow">VELVET 21</p>
+              <h1 class="center-title" id="centerTitle">Menyiapkan <em>meja</em></h1>
+              <p class="center-detail" id="centerDetail">Mengocok shoe 6 deck dan membuka Seat Qoder yang terkunci.</p>
+              <div class="result-strip" id="resultStrip" hidden></div>
+            </section>
+
+            <section class="seats" id="seats" aria-label="Empat kursi pemain">
+              <div class="seat seat--human seat--skeleton" aria-hidden="true"></div>
+              <div class="seat seat--skeleton" aria-hidden="true"></div>
+              <div class="seat seat--empty seat--skeleton" aria-hidden="true"></div>
+              <div class="seat seat--empty seat--skeleton" aria-hidden="true"></div>
+            </section>
+          </div>
+        </div>
+
+        <section class="dock" id="dock" aria-label="Kontrol permainan">
+          <div class="dock-loading">
+            <span class="dock-loading-dot"></span>
+            <span>Menyiapkan meja…</span>
+          </div>
+        </section>
+      </section>
+
+      <aside class="sidebar" aria-label="Informasi meja">
+        <section class="panel shoe-panel">
+          <div class="panel-head">
+            <div>
+              <p class="panel-kicker">SHOE · 6 DECK</p>
+              <h2 class="panel-title">Kedalaman Shoe</h2>
+            </div>
+            <span class="status-tag" id="shoeTag">SEGAR</span>
+          </div>
+          <div class="shoe-count"><strong id="shoeRemaining">312</strong><span>kartu tersisa</span></div>
+          <div class="shoe-meter" role="progressbar" aria-label="Kartu terpakai" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" id="shoeMeter">
+            <div class="shoe-meter-fill" id="shoeMeterFill"></div>
+            <div class="shoe-meter-cut" aria-hidden="true"></div>
+          </div>
+          <div class="shoe-legend"><span id="shoeUsedText">0% terpakai</span><span>Acak ulang di 25% sisa</span></div>
+          <div class="rule-chips">
+            <span>S17</span><span>DAS</span><span>BJ 3:2</span><span>Split 4×</span>
+          </div>
+        </section>
+
+        <section class="panel feed-panel">
+          <div class="panel-head">
+            <div>
+              <p class="panel-kicker">LIVE FEED</p>
+              <h2 class="panel-title">Aktivitas Meja</h2>
+            </div>
+            <span class="feed-count" id="feedCount">0</span>
+          </div>
+          <ol class="feed-list" id="feedList" aria-live="polite"></ol>
+        </section>
+
+        <section class="panel history-panel">
+          <div class="panel-head">
+            <div>
+              <p class="panel-kicker">SESSION LEDGER</p>
+              <h2 class="panel-title">Riwayat Ronde</h2>
+            </div>
+            <span class="session-net" id="sessionNet">±$0</span>
+          </div>
+          <div class="history-table" id="historyTable"></div>
+        </section>
+      </aside>
+    </main>
+
+    <footer class="footer">
+      <span>Velvet 21 · meja privat 4 kursi</span>
+      <span class="footer-sep">◆</span>
+      <span>Seat 02 dijalankan oleh Qoder Engine yang terkunci</span>
+    </footer>
+  </div>
+
+  <dialog class="rules-dialog" id="rulesDialog" aria-labelledby="rulesTitle">
+    <form method="dialog" class="rules-card">
+      <button class="dialog-close" value="close" aria-label="Tutup aturan" type="submit">×</button>
+      <p class="panel-kicker">HOUSE RULES · VELVET 21</p>
+      <h2 id="rulesTitle">Aturan Meja</h2>
+      <div class="rules-grid">
+        <article>
+          <h3>Deck &amp; Dealer</h3>
+          <ul>
+            <li>Shoe <b>6 deck</b> (312 kartu), diacak ulang sebelum ronde baru saat kartu tersisa di bawah 25%.</li>
+            <li>Dealer <b>berhenti di semua 17</b>, termasuk soft 17 (S17).</li>
+            <li>Dealer memeriksa kartu tertutup saat upcard Ace atau 10.</li>
+            <li>Tanpa insurance dan tanpa surrender.</li>
+          </ul>
+        </article>
+        <article>
+          <h3>Pembayaran</h3>
+          <ul>
+            <li><b>Blackjack alami membayar 3:2.</b></li>
+            <li>Kemenangan biasa 1:1; seri mengembalikan taruhan.</li>
+            <li>Double dan split memakai taruhan awal; <b>double setelah split (DAS)</b> diizinkan.</li>
+            <li>Semua taruhan dan pembayaran memakai chip kelipatan $5.</li>
+          </ul>
+        </article>
+        <article>
+          <h3>Split &amp; Double</h3>
+          <ul>
+            <li>Split hingga <b>4 tangan</b> untuk dua kartu bernilai sama, termasuk pasangan 10-value.</li>
+            <li>Split Ace hanya mendapat satu kartu per tangan; 21 setelah split bukan blackjack.</li>
+            <li>Double hanya pada dua kartu pertama; setelah double tangan otomatis stand.</li>
+            <li>Tangan yang mencapai 21 otomatis stand.</li>
+          </ul>
+        </article>
+        <article>
+          <h3>Kursi &amp; AI</h3>
+          <ul>
+            <li><b>Seat 01</b> milikmu. <b>Seat 02</b> milik Qoder; mesin <b>Q-EDGE</b> berjalan di server.</li>
+            <li>Algoritma Seat Qoder disimpan terenkripsi dan tidak dikirim ke browser.</li>
+            <li>Kartu Seat Qoder selalu tertutup; hanya aksi dan totalnya yang terlihat.</li>
+            <li><b>Seat 03 &amp; 04</b> sengaja kosong dan menunggu AI lain.</li>
+          </ul>
+        </article>
+      </div>
+      <div class="rules-foot">
+        <div class="shortcut-list">
+          <span><kbd>H</kbd> Hit</span>
+          <span><kbd>S</kbd> Stand</span>
+          <span><kbd>D</kbd> Double</span>
+          <span><kbd>P</kbd> Split</span>
+          <span><kbd>↵</kbd> Deal / main lagi</span>
+        </div>
+        <button class="btn btn--gold" value="close" type="submit">Mengerti</button>
+      </div>
+    </form>
+  </dialog>
+
+  <div class="toast" id="toast" role="status" aria-live="assertive"></div>
+
+  <script src="/app.js" defer></script>
+</body>
+</html>

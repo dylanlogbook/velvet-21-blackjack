@@ -1,0 +1,16 @@
+{
+  "name": "velvet-21-blackjack",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Velvet 21 — meja blackjack 4 kursi dengan Seat Qoder terkunci.",
+  "scripts": {
+    "start": "node server.js",
+    "dev": "node --watch server.js",
+    "test": "node --test --test-concurrency=1",
+    "verify:seat": "node tools/verify-seat.mjs"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}
