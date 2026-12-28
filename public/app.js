@@ -413,15 +413,17 @@
       if (you.net > 0) title = hasBJ ? 'Blackjack! <em>Kamu menang</em>' : 'Kamu <em>menang</em>';
       else if (you.net < 0) title = 'Dealer <em>mengambil ronde ini</em>';
       else title = 'Ronde <em>seri</em>';
+      const players = game.seats.filter((seat) => seat.type !== 'empty');
+      const balanceLine = players.map((seat) => `${seat.id === 'you' ? 'Kamu' : seat.name} ${formatMoney(seat.bankroll)}`).join(' · ');
       setCenter(
         `RONDE ${game.round} SELESAI`,
         title,
-        `${dealerText}. Saldo Kamu ${formatMoney(you.bankroll)} · Qoder ${formatMoney(qoder.bankroll)}.`,
+        `${dealerText}. Saldo ${balanceLine}.`,
         'settled',
       );
       const dealerDisplay = isDBJ ? 'Blackjack' : dt > 21 ? `Bust ${dt}` : `${dt}`;
       const pills = [`<span class="result-pill result-pill--dealer">Dealer <b>${esc(dealerDisplay)}</b></span>`];
-      for (const seat of [you, qoder]) {
+      for (const seat of players) {
         const tone = netTone(seat.net);
         pills.push(`<span class="result-pill result-pill--${tone}">${esc(seat.id === 'you' ? 'Kamu' : seat.name)} <b>${formatSigned(seat.net)}</b></span>`);
       }
@@ -552,6 +554,7 @@
     const avatar = isHuman
       ? '<span class="avatar avatar--you" aria-hidden="true">K</span>'
       : seat.id === 'ai4' ? '<span class="avatar avatar--claude" aria-hidden="true">C</span>'
+      : seat.id === 'ai3' ? '<span class="avatar avatar--prisma" aria-hidden="true">P</span>'
       : `<span class="avatar avatar--qoder" aria-hidden="true">${Q_ICON}</span>`;
     const nameMarkup = `${esc(seat.name)}${seat.id !== 'qoder' ? '' : `<span class="lock-chip" title="Algoritma Qoder tersimpan terenkripsi di server">${LOCK_ICON}<span class="lock-text">Terkunci</span></span>`}`;
     const sub = isHuman ? 'Seat 01 · Player' : `Seat 0${seat.seatNo} · ${seat.engine}`;
@@ -769,18 +772,11 @@
         <span class="dock-sub">Ronde <b>${game.round}</b> selesai · <b>${formatSigned(you.net)}</b></span>
       </div>`;
 
-      const summary = `<div class="settled-summary">
-        <div class="settled-seat">
-          <span class="who">Kamu</span>
-          <b class="net net--${netTone(you.net)}">${formatSigned(you.net)}</b>
-          <small>Saldo ${formatMoney(you.bankroll)}</small>
-        </div>
-        <div class="settled-seat">
-          <span class="who">${esc(qoder.name)}</span>
-          <b class="net net--${netTone(qoder.net)}">${formatSigned(qoder.net)}</b>
-          <small>Saldo ${formatMoney(qoder.bankroll)}</small>
-        </div>
-      </div>`;
+      const summary = `<div class="settled-summary">${game.seats.filter((seat) => seat.type !== 'empty').map((seat) => `<div class="settled-seat">
+          <span class="who">${esc(seat.id === 'you' ? 'Kamu' : seat.name)}</span>
+          <b class="net net--${netTone(seat.net)}">${formatSigned(seat.net)}</b>
+          <small>Saldo ${formatMoney(seat.bankroll)}</small>
+        </div>`).join('')}</div>`;
 
       let cta = '';
       if (compEligible) {
