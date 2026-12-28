@@ -54,6 +54,11 @@ async function waitForPhase(table, phase, timeout = 2500) {
     if (Date.now() - started > timeout) {
       throw new Error(`Timeout menunggu fase ${phase}; fase sekarang ${table.phase}`);
     }
+    if (table.phase === 'qoder_turn' || table.phase === 'dealer_turn') {
+      const due = table.nextActionAt == null ? Date.now() : table.nextActionAt;
+      table.advance(due);
+      continue;
+    }
     await sleep(4);
   }
   return table.publicState();
@@ -153,7 +158,6 @@ test('ronde stand: Kamu 19 vs Qoder 18 vs Dealer 17 — keduanya menang', async 
 
   state = table.playerAction('stand');
   assert.equal(state.phase, 'qoder_turn');
-  await waitForPhase(table, 'dealer_turn');
   state = await waitForPhase(table, 'settled');
 
   const you = seatOf(state, 'you');
@@ -756,6 +760,86 @@ test('startRound dari fase settled otomatis membersihkan meja', async () => {
   assert.equal(state.round, 2);
   assert.equal(state.phase, 'player_turn');
   assert.equal(state.seats.find((s) => s.id === 'you').lastAction, null);
+});
+
+test('advance menghormati nextActionAt untuk Qoder dan dealer tanpa timer proses', async () => {
+  const table = new Table({
+    ai: makeAi({ bet: 5, action: 'stand' }),
+    aiDelay: 500,
+    dealerDelay: 300,
+  });
+  rig(table, dealOrder({
+    you: [['10', 'spades'], ['9', 'hearts']],
+    qoder: [['10', 'clubs'], ['7', 'diamonds']],
+    dealerUp: ['9', 'hearts'],
+    dealerHole: ['8', 'clubs'],
+  }));
+  table.startRound(5, 1000);
+  assert.equal(table.phase, 'player_turn');
+  assert.equal(table.nextActionAt, null);
+  table.playerAction('stand', 2000);
+  assert.equal(table.phase, 'qoder_turn');
+  assert.equal(table.nextActionAt, 2500);
+
+  // Belum jatuh tempo: tidak ada perubahan.
+  assert.equal(table.advance(2499), false);
+  assert.equal(table.phase, 'qoder_turn');
+
+  // Qoder jatuh tempo → stand, lalu dealer membuka hole card dan menunggu 300ms.
+  assert.equal(table.advance(2500), true);
+  assert.equal(table.phase, 'dealer_turn');
+  assert.equal(table.dealer.holeRevealed, true);
+  assert.equal(table.nextActionAt, 2800);
+  assert.equal(table.advance(2799), false);
+  assert.equal(table.phase, 'dealer_turn');
+
+  // Dealer jatuh tempo → total 17, ronde selesai.
+  assert.equal(table.advance(2800), true);
+  assert.equal(table.phase, 'settled');
+  assert.equal(table.nextActionAt, null);
+  const state = table.publicState();
+  assert.equal(seatOf(state, 'you').net, 5);
+  assert.equal(seatOf(state, 'qoder').net, 0);
+  assert.equal(seatOf(state, 'qoder').hands[0].result, 'push');
+  assert.deepEqual(seatOf(state, 'qoder').hands[0].cards, [{ hidden: true }, { hidden: true }]);
+  // Memanggil advance lagi setelah settled tidak mengubah apa pun.
+  assert.equal(table.advance(999999), false);
+});
+
+test('snapshot JSON dapat dipulihkan di instance baru dan melanjutkan ronde dengan benar', async () => {
+  const firstAi = makeAi({ bet: 5, action: 'stand' });
+  const table = createTable(firstAi);
+  rig(table, dealOrder({
+    you: [['10', 'spades'], ['9', 'hearts']],
+    qoder: [['10', 'clubs'], ['7', 'diamonds']],
+    dealerUp: ['9', 'hearts'],
+    dealerHole: ['8', 'clubs'],
+  }));
+  table.startRound(5, 1000);
+  table.playerAction('stand', 1100);
+  assert.equal(table.phase, 'qoder_turn');
+
+  const snapshotJson = JSON.stringify(table.toSnapshot());
+  assert.ok(snapshotJson.includes('"nextActionAt":1100'));
+  const restored = new Table({
+    ai: makeAi({ bet: 5, action: 'stand' }),
+    snapshot: JSON.parse(snapshotJson),
+    aiDelay: 0,
+    dealerDelay: 0,
+  });
+  assert.equal(restored.phase, 'qoder_turn');
+  assert.equal(restored.round, 1);
+  assert.equal(restored._seat('qoder').hands[0].cards.length, 2); // kartu asli tetap di state internal
+  assert.equal(JSON.stringify(restored.publicState().seats.find((s) => s.id === 'qoder')).includes('"rank"'), false);
+
+  restored.advance(restored.nextActionAt ?? 1100);
+  assert.equal(restored.phase, 'settled');
+  const state = restored.publicState();
+  assert.equal(seatOf(state, 'you').bankroll, 1005);
+  assert.equal(seatOf(state, 'qoder').bankroll, 1000);
+  assert.equal(seatOf(state, 'qoder').hands[0].result, 'push');
+  assert.equal(seatOf(state, 'you').hands[0].result, 'win');
+  assert.equal(state.history.length, 1);
 });
 
 test('prepareNextRound ditolak saat ronde masih berjalan', () => {

@@ -273,17 +273,31 @@ function evaluateSeatSource(source) {
   };
 }
 
+function resolveLockedPath(explicitPath) {
+  const candidates = explicitPath
+    ? [explicitPath]
+    : [DEFAULT_LOCKED_PATH, path.resolve(process.cwd(), 'seats', 'qoder', 'qoder-seat.locked')];
+  for (const candidate of candidates) {
+    try {
+      if (fs.statSync(candidate).isFile()) return candidate;
+    } catch {
+      // coba kandidat berikutnya (mis. layout bundle Vercel)
+    }
+  }
+  return candidates[0];
+}
+
 /**
  * Memuat, mendekripsi, dan menginstansiasi Seat Qoder dari berkas .locked.
  * Kunci hanya hidup di memori selama proses dekripsi.
  */
 export function loadQoderSeat(options = {}) {
-  const lockedPath = options.lockedPath || DEFAULT_LOCKED_PATH;
+  const lockedPath = resolveLockedPath(options.lockedPath);
   let stat;
   try {
     stat = fs.statSync(lockedPath);
   } catch {
-    throw new Error(`Berkas Seat Qoder terkunci tidak ditemukan: ${path.relative(process.cwd(), lockedPath)}`);
+    throw new Error(`Berkas Seat Qoder terkunci tidak ditemukan: ${path.relative(process.cwd(), lockedPath) || lockedPath}`);
   }
   if (stat.size > MAX_LOCKED_FILE_BYTES) {
     throw new Error('Berkas Seat Qoder terkunci terlalu besar.');

@@ -234,12 +234,17 @@ const defaultAi = {
 
 export class Table {
   constructor(options = {}) {
-    this.rules = { ...RULES, ...(options.rules || {}) };
     this.ai = options.ai || defaultAi;
-    this.aiDelay = Number.isFinite(options.aiDelay) ? options.aiDelay : 900;
-    this.dealerDelay = Number.isFinite(options.dealerDelay) ? options.dealerDelay : 700;
     this.onChange = typeof options.onChange === 'function' ? options.onChange : () => {};
 
+    if (options.snapshot) {
+      this._hydrate(options.snapshot, options);
+      return;
+    }
+
+    this.rules = { ...RULES, ...(options.rules || {}) };
+    this.aiDelay = Number.isFinite(options.aiDelay) ? options.aiDelay : 900;
+    this.dealerDelay = Number.isFinite(options.dealerDelay) ? options.dealerDelay : 700;
     this.seats = createSeats(this.ai);
     this.phase = 'betting';
     this.round = 0;
@@ -254,23 +259,67 @@ export class Table {
     this.handSeq = 0;
     this.history = [];
     this.revision = 0;
-    this.timer = null;
+    this.nextActionAt = null;
 
     this._newShoe(false);
     this._log('Meja Velvet 21 dibuka. Shoe 6 deck telah diacak.', 'info', 'dealer');
+  }
+
+  // ---------------------------------------------------------------- snapshot
+
+  _hydrate(snapshot, options = {}) {
+    this.rules = { ...RULES, ...(snapshot.rules || {}) };
+    this.aiDelay = Number.isFinite(options.aiDelay)
+      ? options.aiDelay
+      : (Number.isFinite(snapshot.aiDelay) ? snapshot.aiDelay : 900);
+    this.dealerDelay = Number.isFinite(options.dealerDelay)
+      ? options.dealerDelay
+      : (Number.isFinite(snapshot.dealerDelay) ? snapshot.dealerDelay : 700);
+    this.seats = snapshot.seats;
+    this.phase = snapshot.phase || 'betting';
+    this.round = Number.isFinite(snapshot.round) ? snapshot.round : 0;
+    this.activeSeatId = snapshot.activeSeatId ?? null;
+    this.activeHandIndex = snapshot.activeHandIndex ?? null;
+    this.dealer = snapshot.dealer || { cards: [], holeRevealed: false };
+    this.shoe = Array.isArray(snapshot.shoe) ? snapshot.shoe : [];
+    this.shoeSerial = Number.isFinite(snapshot.shoeSerial) ? snapshot.shoeSerial : 0;
+    this.runningCount = Number.isFinite(snapshot.runningCount) ? snapshot.runningCount : 0;
+    this.log = Array.isArray(snapshot.log) ? snapshot.log : [];
+    this.logSeq = Number.isFinite(snapshot.logSeq) ? snapshot.logSeq : 0;
+    this.handSeq = Number.isFinite(snapshot.handSeq) ? snapshot.handSeq : 0;
+    this.history = Array.isArray(snapshot.history) ? snapshot.history : [];
+    this.revision = Number.isFinite(snapshot.revision) ? snapshot.revision : 0;
+    this.nextActionAt = Number.isFinite(snapshot.nextActionAt) ? snapshot.nextActionAt : null;
+  }
+
+  toSnapshot() {
+    return {
+      v: 1,
+      rules: { ...this.rules },
+      aiDelay: this.aiDelay,
+      dealerDelay: this.dealerDelay,
+      seats: this.seats,
+      phase: this.phase,
+      round: this.round,
+      activeSeatId: this.activeSeatId,
+      activeHandIndex: this.activeHandIndex,
+      dealer: this.dealer,
+      shoe: this.shoe,
+      shoeSerial: this.shoeSerial,
+      runningCount: this.runningCount,
+      log: this.log,
+      logSeq: this.logSeq,
+      handSeq: this.handSeq,
+      history: this.history,
+      revision: this.revision,
+      nextActionAt: this.nextActionAt,
+    };
   }
 
   // ---------------------------------------------------------------- helpers
 
   _seat(id) {
     return this.seats.find((seat) => seat.id === id) || null;
-  }
-
-  _clearTimer() {
-    if (this.timer) {
-      clearTimeout(this.timer);
-      this.timer = null;
-    }
   }
 
   _newShoe(announce = true) {
@@ -334,7 +383,7 @@ export class Table {
   }
 
   _clearForBetting() {
-    this._clearTimer();
+    this.nextActionAt = null;
     this.phase = 'betting';
     this.activeSeatId = null;
     this.activeHandIndex = null;
@@ -490,7 +539,7 @@ export class Table {
     return this.publicState();
   }
 
-  startRound(rawBet) {
+  startRound(rawBet, at = Date.now()) {
     const you = this._seat('you');
     const qoder = this._seat('qoder');
 
@@ -504,7 +553,7 @@ export class Table {
       throw new GameError(409, 'ROUND_ACTIVE', 'Ronde masih berjalan.');
     }
 
-    this._clearTimer();
+    this.nextActionAt = null;
 
     if (qoder.bankroll + 1e-9 < this.rules.minBet) {
       qoder.bankroll = roundMoney(qoder.bankroll + this.rules.compAmount);
@@ -573,11 +622,11 @@ export class Table {
       this._log('Dealer memeriksa kartu tertutup — tidak ada blackjack.', 'neutral', 'dealer');
     }
 
-    this._beginSeatTurn(activeSeats[0].id);
+    this._beginSeatTurn(activeSeats[0].id, at);
     return this.publicState();
   }
 
-  playerAction(actionInput) {
+  playerAction(actionInput, at = Date.now()) {
     if (this.phase !== 'player_turn' || this.activeSeatId !== 'you') {
       throw new GameError(409, 'NOT_YOUR_TURN', 'Sekarang bukan giliranmu.');
     }
@@ -593,7 +642,7 @@ export class Table {
     if (!legal[action]) {
       throw new GameError(409, 'ACTION_NOT_ALLOWED', this._actionNotAllowedMessage(action, seat, hand));
     }
-    this._applyAction(seat, action);
+    this._applyAction(seat, action, at);
     return this.publicState();
   }
 
@@ -676,20 +725,12 @@ export class Table {
     return legal.stand ? 'stand' : 'hit';
   }
 
-  _scheduleAiMove() {
-    this._clearTimer();
-    this.timer = setTimeout(() => {
-      this.timer = null;
-      this._runAiMove();
-    }, this.aiDelay);
-  }
-
-  _runAiMove() {
+  _runAiMove(at = Date.now()) {
     if (this.phase !== 'qoder_turn') return;
     const seat = this._seat('qoder');
     const hand = seat?.hands?.[this.activeHandIndex];
     if (!seat || !hand) {
-      this._finishSeat(seat || this._seat('you'));
+      this._finishSeat(seat || this._seat('you'), at);
       return;
     }
     const legal = this._legalActions(seat, hand);
@@ -704,30 +745,29 @@ export class Table {
       chosen = this._fallbackAiAction(seat, hand, legal);
     }
     try {
-      this._applyAction(seat, chosen);
+      this._applyAction(seat, chosen, at);
     } catch {
       hand.status = 'stand';
       this._log('Qoder: Stand (aksi cadangan).', 'ai', 'qoder');
-      this._advanceSeat(seat);
+      this._advanceSeat(seat, at);
     }
   }
 
   // ---------------------------------------------------------------- turn flow
 
-  _beginSeatTurn(seatId) {
-    this._clearTimer();
+  _beginSeatTurn(seatId, at = Date.now()) {
     const seat = this._seat(seatId);
     if (!seat || !seat.active) {
-      this._startDealerTurn();
+      this._startDealerTurn(at);
       return;
     }
     this.activeSeatId = seatId;
     this.activeHandIndex = 0;
     seat.lastAction = null;
-    this._advanceSeat(seat);
+    this._advanceSeat(seat, at);
   }
 
-  _advanceSeat(seat) {
+  _advanceSeat(seat, at = Date.now()) {
     let index = this.activeHandIndex ?? 0;
     while (index < seat.hands.length) {
       const hand = seat.hands[index];
@@ -746,37 +786,38 @@ export class Table {
 
     if (index >= seat.hands.length) {
       this.activeHandIndex = null;
-      this._finishSeat(seat);
+      this._finishSeat(seat, at);
       return;
     }
 
     this.activeHandIndex = index;
     if (seat.type === 'human') {
       this.phase = 'player_turn';
+      this.nextActionAt = null;
       this._emit();
     } else {
       this.phase = 'qoder_turn';
+      this.nextActionAt = at + this.aiDelay;
       this._emit();
-      this._scheduleAiMove();
     }
   }
 
-  _finishSeat(seat) {
+  _finishSeat(seat, at = Date.now()) {
     this.activeSeatId = null;
     this.activeHandIndex = null;
     if (!seat) {
-      this._startDealerTurn();
+      this._startDealerTurn(at);
       return;
     }
     const startIndex = SEAT_ORDER.indexOf(seat.id);
     for (let i = startIndex + 1; i < SEAT_ORDER.length; i += 1) {
       const nextSeat = this._seat(SEAT_ORDER[i]);
       if (nextSeat && nextSeat.active) {
-        this._beginSeatTurn(nextSeat.id);
+        this._beginSeatTurn(nextSeat.id, at);
         return;
       }
     }
-    this._startDealerTurn();
+    this._startDealerTurn(at);
   }
 
   _actionNotAllowedMessage(action, seat, hand) {
@@ -795,7 +836,7 @@ export class Table {
     return 'Aksi tidak tersedia.';
   }
 
-  _applyAction(seat, action) {
+  _applyAction(seat, action, at = Date.now()) {
     const index = this.activeHandIndex;
     const hand = seat.hands[index];
     const legal = this._legalActions(seat, hand);
@@ -847,14 +888,14 @@ export class Table {
       if (value.total > 21) {
         hand.status = 'bust';
         const text = hideCards
-          ? `${actor}: Double — BUST (${value.total}) · taruhan ${formatMoney(hand.bet)}.`
-          : `${actor}: Double → ${cardLabel(card)} — BUST (${value.total}) · taruhan ${formatMoney(hand.bet)}.`;
+          ? `${actor}: Double — BUST (${value.total}) · taruhan $${formatMoney(hand.bet)}.`
+          : `${actor}: Double → ${cardLabel(card)} — BUST (${value.total}) · taruhan $${formatMoney(hand.bet)}.`;
         this._log(text, 'bad', seat.id);
       } else {
         hand.status = 'stand';
         const text = hideCards
-          ? `${actor}: Double → total ${value.total} · taruhan ${formatMoney(hand.bet)}.`
-          : `${actor}: Double → ${cardLabel(card)} (total ${value.total}) · taruhan ${formatMoney(hand.bet)}.`;
+          ? `${actor}: Double → total ${value.total} · taruhan $${formatMoney(hand.bet)}.`
+          : `${actor}: Double → ${cardLabel(card)} (total ${value.total}) · taruhan $${formatMoney(hand.bet)}.`;
         this._log(text, isAi ? 'ai' : 'gold', seat.id);
       }
     } else if (action === 'split') {
@@ -891,7 +932,7 @@ export class Table {
       this._log(text, isAi ? 'ai' : 'gold', seat.id);
     }
 
-    this._advanceSeat(seat);
+    this._advanceSeat(seat, at);
   }
 
   // ---------------------------------------------------------------- dealer
@@ -906,8 +947,7 @@ export class Table {
     return false;
   }
 
-  _startDealerTurn() {
-    this._clearTimer();
+  _startDealerTurn(at = Date.now()) {
     this.activeSeatId = null;
     this.activeHandIndex = null;
     this.phase = 'dealer_turn';
@@ -922,19 +962,11 @@ export class Table {
         'dealer',
       );
     }
+    this.nextActionAt = at + this.dealerDelay;
     this._emit();
-    this._scheduleDealerStep();
   }
 
-  _scheduleDealerStep() {
-    this._clearTimer();
-    this.timer = setTimeout(() => {
-      this.timer = null;
-      this._dealerStep();
-    }, this.dealerDelay);
-  }
-
-  _dealerStep() {
+  _dealerStep(at = Date.now()) {
     if (this.phase !== 'dealer_turn') return;
     const value = handValue(this.dealer.cards);
     if (this._needsDealerPlay() && value.total < 17) {
@@ -950,8 +982,8 @@ export class Table {
           'dealer',
         );
       }
+      this.nextActionAt = at + this.dealerDelay;
       this._emit();
-      this._scheduleDealerStep();
       return;
     }
     this._settle({ dealerNatural: false });
@@ -969,7 +1001,7 @@ export class Table {
   }
 
   _settle({ dealerNatural }) {
-    this._clearTimer();
+    this.nextActionAt = null;
     const dealerTotal = handValue(this.dealer.cards).total;
     const resultLines = [];
 
@@ -1066,7 +1098,26 @@ export class Table {
     this.phase = 'settled';
     this.activeSeatId = null;
     this.activeHandIndex = null;
+    this.nextActionAt = null;
     this._emit();
+  }
+
+  /**
+   * Memajukan giliran AI/dealer yang sudah jatuh tempo tanpa timer proses.
+   * Dipanggil oleh API pada setiap request/poll; mendukung serverless.
+   */
+  advance(now = Date.now()) {
+    let changed = false;
+    for (let steps = 0; steps < 128; steps += 1) {
+      if (this.phase !== 'qoder_turn' && this.phase !== 'dealer_turn') break;
+      if (this.nextActionAt == null) this.nextActionAt = now;
+      if (now < this.nextActionAt) break;
+      this.nextActionAt = null;
+      changed = true;
+      if (this.phase === 'qoder_turn') this._runAiMove(now);
+      else this._dealerStep(now);
+    }
+    return changed;
   }
 
   // ---------------------------------------------------------------- sync

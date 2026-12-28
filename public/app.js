@@ -40,8 +40,8 @@
     soundOn: loadSoundPref(),
     audioCtx: null,
     noiseBuffer: null,
-    es: null,
-    esFailures: 0,
+    polling: false,
+    lastPollAt: 0,
   };
 
   let newCardCursor = 0;
@@ -887,49 +887,42 @@
     return true;
   }
 
-  async function refreshState(force = false) {
+  const POLL_ACTIVE_MS = 320;
+  const POLL_IDLE_MS = 1200;
+
+  async function refreshState(options = {}) {
+    if (state.polling) return false;
+    state.polling = true;
     try {
       const res = await fetch('/api/state', { cache: 'no-store' });
-      if (!res.ok) return false;
+      if (!res.ok) throw new Error('status');
       const data = await res.json();
-      if (force) state.lastRev = -1;
+      if (!data || typeof data.rev !== 'number') throw new Error('payload');
+      if (options.force || data.rev < state.lastRev) state.lastRev = -1;
       applyState(data);
       setConnection(true);
       return true;
     } catch {
+      setConnection(false);
       return false;
+    } finally {
+      state.polling = false;
+      state.lastPollAt = Date.now();
     }
   }
 
   async function loadInitial() {
-    const ok = await refreshState(false);
+    const ok = await refreshState({ force: true });
     if (!ok) setTimeout(loadInitial, 1200);
   }
 
-  function connectEvents() {
-    if (!('EventSource' in window)) return;
-    const es = new EventSource('/api/events');
-    state.es = es;
-    es.onopen = () => {
-      setConnection(true);
-      if (state.esFailures > 0) {
-        state.esFailures = 0;
-        refreshState(true);
-      }
-    };
-    es.addEventListener('state', (event) => {
-      try {
-        const data = JSON.parse(event.data);
-        setConnection(true);
-        applyState(data);
-      } catch {
-        /* frame rusak, abaikan */
-      }
-    });
-    es.onerror = () => {
-      state.esFailures += 1;
-      setConnection(false);
-    };
+  async function pollTick(force = false) {
+    if (document.visibilityState === 'hidden' || state.busy || state.polling || !state.initialized) return;
+    const phase = state.game ? state.game.phase : null;
+    const active = phase === 'qoder_turn' || phase === 'dealer_turn';
+    const interval = active ? POLL_ACTIVE_MS : POLL_IDLE_MS;
+    if (!force && Date.now() - state.lastPollAt < interval) return;
+    await refreshState();
   }
 
   // ------------------------------------------------------------------ actions
@@ -963,7 +956,7 @@
         showToast((data && data.error && data.error.message) || 'Permintaan gagal. Coba lagi.');
         if (res.status === 409 || res.status === 404) {
           state.busy = false;
-          refreshState(false);
+          refreshState();
         }
         return null;
       }
@@ -977,6 +970,7 @@
       return null;
     } finally {
       state.busy = false;
+      state.lastPollAt = Date.now();
       if (!applied) renderDock();
     }
   }
@@ -1204,10 +1198,15 @@
     updateSoundButton();
     setConnection(false);
     loadInitial();
-    connectEvents();
     setInterval(() => {
-      if (!state.connected) refreshState(false);
-    }, 2500);
+      pollTick();
+    }, 120);
+    const wake = () => {
+      if (document.visibilityState !== 'hidden') pollTick(true);
+    };
+    document.addEventListener('visibilitychange', wake);
+    window.addEventListener('focus', wake);
+    window.addEventListener('online', wake);
   }
 
   if (document.readyState === 'loading') {

@@ -38,19 +38,7 @@ async function waitForHealth(base, child, logs, timeout = 20000) {
   throw new Error(`Server tidak siap dalam ${timeout}ms: ${logs.stderr}`);
 }
 
-async function readSseUntil(reader, decoder, predicate, timeout = 5000) {
-  let buffer = '';
-  const started = Date.now();
-  while (!predicate(buffer)) {
-    if (Date.now() - started > timeout) throw new Error(`SSE timeout. Buffer: ${buffer.slice(0, 300)}`);
-    const { value, done } = await reader.read();
-    if (done) break;
-    buffer += decoder.decode(value, { stream: true });
-  }
-  return buffer;
-}
-
-test('server HTTP, SSE, static, keamanan berkas terkunci, dan satu ronde penuh', { timeout: 30000 }, async () => {
+test('server HTTP, polling, static, keamanan berkas terkunci, dan satu ronde penuh', { timeout: 30000 }, async () => {
   const port = await freePort();
   const base = `http://127.0.0.1:${port}`;
   const logs = { stdout: '', stderr: '' };
@@ -59,8 +47,8 @@ test('server HTTP, SSE, static, keamanan berkas terkunci, dan satu ronde penuh',
       ...process.env,
       PORT: String(port),
       HOST: '127.0.0.1',
-      QODER_DELAY_MS: '15',
-      DEALER_DELAY_MS: '15',
+      QODER_DELAY_MS: '10',
+      DEALER_DELAY_MS: '10',
     },
     stdio: ['ignore', 'pipe', 'pipe'],
     windowsHide: true,
@@ -68,7 +56,6 @@ test('server HTTP, SSE, static, keamanan berkas terkunci, dan satu ronde penuh',
   child.stdout.on('data', (chunk) => { logs.stdout += chunk.toString(); });
   child.stderr.on('data', (chunk) => { logs.stderr += chunk.toString(); });
 
-  let sseController = null;
   try {
     await waitForHealth(base, child, logs);
 
@@ -84,7 +71,9 @@ test('server HTTP, SSE, static, keamanan berkas terkunci, dan satu ronde penuh',
     const jsRes = await fetch(`${base}/app.js`);
     assert.equal(jsRes.status, 200);
     assert.match(jsRes.headers.get('content-type'), /javascript/);
-    assert.match(await jsRes.text(), /Velvet 21/);
+    const appJs = await jsRes.text();
+    assert.match(appJs, /Velvet 21/);
+    assert.equal(appJs.includes('EventSource'), false, 'klien harus memakai polling, bukan SSE');
 
     // Berkas terkunci, kunci lokal, dan sumber server tidak boleh bisa diunduh lewat HTTP.
     for (const blocked of [
@@ -115,7 +104,11 @@ test('server HTTP, SSE, static, keamanan berkas terkunci, dan satu ronde penuh',
       return { status: res.status, data };
     };
 
+    const health0 = await (await fetch(`${base}/api/health`)).json();
+    assert.deepEqual(health0, { ok: true, aiLoaded: true, storage: 'memory' });
+
     let state = await getState();
+    const initialRev = state.rev;
     assert.equal(state.phase, 'betting');
     assert.equal(state.seats.length, 4);
     const qoder = state.seats.find((seat) => seat.id === 'qoder');
@@ -126,18 +119,9 @@ test('server HTTP, SSE, static, keamanan berkas terkunci, dan satu ronde penuh',
     assert.equal(state.seats.find((seat) => seat.id === 'ai4').type, 'empty');
     assert.equal(state.seats.find((seat) => seat.id === 'ai3').active, false);
 
-    // ---------------------------------------------------------- SSE
-    sseController = new AbortController();
-    const sseRes = await fetch(`${base}/api/events`, { signal: sseController.signal });
-    assert.equal(sseRes.status, 200);
-    assert.match(sseRes.headers.get('content-type'), /text\/event-stream/);
-    const reader = sseRes.body.getReader();
-    const decoder = new TextDecoder();
-    const initialSse = await readSseUntil(reader, decoder, (buf) => buf.includes('\n\n'));
-    assert.match(initialSse, /event: state\ndata: \{/);
-    const firstFrame = initialSse.split('\n\n').find((frame) => frame.includes('event: state'));
-    const firstPayload = JSON.parse(firstFrame.split('data: ')[1]);
-    assert.equal(firstPayload.phase, 'betting');
+    // Endpoint SSE lama sudah tidak ada.
+    const oldSse = await fetch(`${base}/api/events`);
+    assert.equal(oldSse.status, 404);
 
     // ---------------------------------------------------------- validation errors
     for (const [bet, code] of [[7, 'INVALID_BET_STEP'], [0, 'BET_TOO_LOW'], [505, 'BET_TOO_HIGH'], ['x', 'INVALID_BET']]) {
@@ -160,31 +144,27 @@ test('server HTTP, SSE, static, keamanan berkas terkunci, dan satu ronde penuh',
     const unknown = await fetch(`${base}/api/tidak-ada`);
     assert.equal(unknown.status, 404);
 
-    // ---------------------------------------------------------- play one full round
+    const wrongMethod = await fetch(`${base}/api/state`, { method: 'POST', body: '{}' });
+    assert.equal(wrongMethod.status, 405);
+
+    // ---------------------------------------------------------- play one full round via polling
     const started = await post('/api/round/start', { bet: 5 });
     assert.equal(started.status, 200);
     state = started.data;
     assert.equal(state.round, 1);
-    assert.ok(state.rev > firstPayload.rev);
-    const lastRev = state.rev;
-
-    // SSE harus menerima state ronde baru.
-    const liveSse = await readSseUntil(reader, decoder, (buf) => buf.includes('"round":1'));
-    assert.match(liveSse, /"round":1/);
-    sseController.abort();
-    sseController = null;
+    assert.ok(state.rev > initialRev);
 
     let guard = 0;
     let lastRevSeen = state.rev;
     while (state.phase !== 'settled') {
       guard += 1;
-      assert.ok(guard < 80, `Ronde tidak selesai; fase ${state.phase}`);
+      assert.ok(guard < 100, `Ronde tidak selesai; fase ${state.phase}`);
       assert.ok(state.rev >= lastRevSeen, 'rev tidak boleh mundur');
       lastRevSeen = state.rev;
 
       if (state.phase === 'player_turn') {
-        const you = state.seats.find((seat) => seat.id === 'you');
-        const hand = you.hands[state.activeHandIndex];
+        const youTurn = state.seats.find((seat) => seat.id === 'you');
+        const hand = youTurn.hands[state.activeHandIndex];
         assert.ok(state.actions, 'actions harus tersedia saat giliran pemain');
         let action = 'stand';
         if (state.actions.hit && hand.total.value < 17) action = 'hit';
@@ -193,7 +173,8 @@ test('server HTTP, SSE, static, keamanan berkas terkunci, dan satu ronde penuh',
         assert.equal(acted.status, 200, JSON.stringify(acted.data));
         state = acted.data;
       } else {
-        await sleep(30);
+        // Poll GET /api/state memajukan giliran Qoder/dealer yang sudah dueAt.
+        await sleep(25);
         state = await getState();
       }
     }
@@ -205,6 +186,7 @@ test('server HTTP, SSE, static, keamanan berkas terkunci, dan satu ronde penuh',
     const you = state.seats.find((seat) => seat.id === 'you');
     const qoderAfter = state.seats.find((seat) => seat.id === 'qoder');
     assert.ok(qoderAfter.hands.every((hand) => hand.cards.every((card) => card.hidden === true)));
+    assert.equal(JSON.stringify(qoderAfter).includes('"rank"'), false);
     for (const seat of [you, qoderAfter]) {
       assert.ok(Number.isFinite(seat.bankroll) && seat.bankroll >= 0);
       assert.equal(Math.round((seat.payout - seat.wager) * 100) / 100, seat.net);
@@ -214,6 +196,8 @@ test('server HTTP, SSE, static, keamanan berkas terkunci, dan satu ronde penuh',
       assert.equal(Math.round(sumPayout * 100) / 100, seat.payout);
     }
     assert.ok(state.log.some((entry) => entry.round === 1 && /Kamu:/.test(entry.text)));
+    const qoderLogs = state.log.filter((entry) => entry.seat === 'qoder').map((entry) => entry.text).join(' | ');
+    assert.equal(/[♠♥♦♣]/.test(qoderLogs), false, 'log Qoder tidak boleh menyebut kartu');
 
     // ---------------------------------------------------------- prepare next round
     const prepared = await post('/api/round/next', {});
@@ -223,12 +207,10 @@ test('server HTTP, SSE, static, keamanan berkas terkunci, dan satu ronde penuh',
     assert.equal(prepared.data.history.length, 1);
     assert.equal(prepared.data.dealer.cards.length, 0);
 
-    // Pastikan health tetap hidup dan state final konsisten.
+    // Health tetap hidup dan state final konsisten.
     const health = await (await fetch(`${base}/api/health`)).json();
-    assert.equal(health.ok, true);
-    assert.equal(health.aiLoaded, true);
+    assert.deepEqual(health, { ok: true, aiLoaded: true, storage: 'memory' });
   } finally {
-    if (sseController) sseController.abort();
     await new Promise((resolve) => {
       if (child.exitCode !== null) {
         resolve();

@@ -9,11 +9,11 @@ Meja blackjack web 4 kursi bergaya klub privat:
 | Seat 03 | AI lain | **Kosong** — menunggu agent lain |
 | Seat 04 | AI lain | **Kosong** — menunggu agent lain |
 
-Tidak ada dependensi npm eksternal. Server, mesin permainan, dan UI semuanya berjalan lokal.
+Tidak ada dependensi npm eksternal. Server, mesin permainan, dan UI berjalan lokal; deployment cloud memakai Vercel Functions + Upstash Redis (REST, tanpa SDK).
 
 ---
 
-## Menjalankan
+## Menjalankan Lokal
 
 Prasyarat: **Node.js 20+** (diuji di Node 26, Windows 10).
 
@@ -24,22 +24,25 @@ npm start
 Buka **http://127.0.0.1:3000**.
 
 ```powershell
-npm test              # 35 tes: mesin, vault, dan integrasi server/SSE
+npm test              # 40 tes: mesin, vault, API/Redis mock, dan integrasi server
 npm run verify:seat   # verifikasi Seat Qoder terkunci tanpa membuka plaintext
 ```
 
-Variabel lingkungan opsional:
+Di lokal, state disimpan di memori proses (`MemoryStore`) dan klien memakai polling `/api/state`; restart server = sesi baru.
+
+### Variabel lingkungan
 
 | Variabel | Default | Fungsi |
 | --- | --- | --- |
-| `PORT` | `3000` | Port HTTP |
-| `HOST` | `127.0.0.1` | Alamat bind |
-| `QODER_DELAY_MS` | `900` | Jeda berpikir Seat Qoder (ms) |
+| `PORT` | `3000` | Port HTTP lokal (di Vercel diisi otomatis) |
+| `HOST` | `127.0.0.1` | Alamat bind lokal |
+| `QODER_DELAY_MS` | `900` | Jeda giliran Seat Qoder (ms) |
 | `DEALER_DELAY_MS` | `700` | Jeda tarik kartu dealer (ms) |
-| `QODER_SEAT_KEY` | — | Kunci base64 32 byte (alternatif vault DPAPI) |
-| `QODER_VAULT_DIR` | `%LOCALAPPDATA%\QoderBlackjackVault` | Lokasi vault kunci lokal |
+| `QODER_SEAT_KEY` | — | Kunci base64 32 byte; **wajib di Vercel/cloud**, lokal opsional (fallback DPAPI) |
+| `KV_REST_API_URL` | — | URL REST Upstash Redis (diisi integrasi Vercel) |
+| `KV_REST_API_TOKEN` | — | Token REST Upstash Redis (diisi integrasi Vercel) |
 
-State meja disimpan di memori proses. Restart server = sesi baru.
+`UPSTASH_REDIS_REST_URL` / `UPSTASH_REDIS_REST_TOKEN` juga dikenali sebagai fallback. Lihat [.env.example](.env.example).
 
 ---
 
@@ -76,7 +79,7 @@ State meja disimpan di memori proses. Restart server = sesi baru.
 | Ronde berikutnya / ulangi taruhan | **Main Lagi** | `Enter` |
 | Ubah taruhan | **Ubah Taruhan** | — |
 
-Fitur UI lain: animasi pembagian kartu, visual kartu tertutup, multiple hand setelah split, indikator giliran & "Qoder berpikir", feed aktivitas, riwayat ronde, meter kedalaman shoe, efek suara WebAudio (bisa dimatikan), dialog aturan, dan layout responsif desktop/tablet/mobile.
+Fitur UI: animasi pembagian kartu, kartu Qoder tertutup, multiple hand setelah split, indikator giliran & "Qoder berpikir", feed aktivitas, riwayat ronde, meter kedalaman shoe, efek suara WebAudio (bisa dimatikan), dialog aturan, dan layout responsif desktop/tablet/mobile. Klien melakukan polling adaptif: ~320 ms saat Qoder/dealer berpikir, ~1200 ms saat idle.
 
 ---
 
@@ -97,17 +100,16 @@ Isinya:
 Lapisan pengamanannya:
 
 1. **Enkripsi** — AES-256-GCM dengan IV acak dan AAD tetap. Mengubah satu byte ciphertext/tag membuat dekripsi gagal.
-2. **Kunci di luar workspace** — kunci acak 32 byte disegel dengan **Windows DPAPI** (`CurrentUser`) dan disimpan di `%LOCALAPPDATA%\QoderBlackjackVault\qoder-seat.key` (atribut hidden, di luar folder proyek, ACL profil pengguna). Kunci tidak pernah ditulis ke repo.
-3. **Eksekusi di server** — server mendekripsi ke memori saat start, menjalankan sumber di konteks `vm` terisolasi tanpa `process`, `require`, `fs`, atau objek host, lalu membuang referensi sumber. Browser hanya menerima aksi hasil keputusan, bukan kode atau context internal.
-4. **Tidak terekspos lewat HTTP** — hanya folder `public/` yang dilayani. `/seats/qoder/qoder-seat.locked`, `/server.js`, `/src/...` mengembalikan 404/403. Tidak ada endpoint yang mengembalikan isi algoritma. Kartu Qoder juga dimasking di `publicState()` (`{ hidden: true }`) dan log aksinya tidak menyebut rank/suit kartu.
+2. **Kunci di luar repo** — di lokal Windows, kunci acak 32 byte disegel **Windows DPAPI** (`CurrentUser`) dan disimpan di `%LOCALAPPDATA%\QoderBlackjackVault\qoder-seat.key`. Di Vercel, kunci diberikan lewat Environment Variable `QODER_SEAT_KEY` (disimpan sebagai **Secret** di Vercel; tidak ada di GitHub). Kunci tidak pernah ditulis ke repo.
+3. **Eksekusi di server** — fungsi server mendekripsi ke memori, menjalankan sumber di konteks `vm` terisolasi tanpa `process`, `require`, `fs`, atau objek host, lalu membuang referensi sumber. Browser hanya menerima aksi hasil keputusan.
+4. **Tidak terekspos lewat HTTP** — hanya folder `public/` yang dilayani sebagai static. `/seats/qoder/qoder-seat.locked`, `/server.js`, `/src/...` tidak dilayani. Kartu Qoder dimasking di `publicState()` (`{ hidden: true }`), metadata `splitAces` disamarkan, dan log aksinya tidak menyebut rank/suit kartu. Snapshot internal di Redis tetap menyimpan kartu asli Qoder hanya untuk kebutuhan server.
 5. **Konteks permainan adil** — Qoder hanya menerima informasi yang terlihat di meja: tangan sendiri, upcard dealer, aksi legal, jumlah kartu terlihat untuk hitungan, dan saldo. Kartu tertutup dealer dan urutan shoe tidak pernah masuk ke konteksnya. Sebaliknya, wajah kartu Qoder tidak dikirim ke pemain.
 
 ### Batas keamanan (jujur)
 
-- Perlindungan ini memisahkan **ciphertext di repo** dari **kunci di vault OS**. Agent lain yang hanya menjelajahi workspace proyek tidak bisa membaca algoritma.
-- Namun kunci DPAPI bisa dibuka oleh proses apa pun yang berjalan sebagai **akun Windows yang sama** dan memiliki akses penuh ke profil pengguna (misalnya malware atau shell dengan hak penuh). Jika butuh isolasi lebih kuat, jalankan server di akun Windows terpisah.
-- Seat terkunci ini **terikat mesin/akun Windows pembuatnya**. Jangan hapus `%LOCALAPPDATA%\QoderBlackjackVault`. Jika vault hilang, berkas `.locked` tidak dapat dibuka dan harus disegel ulang dari sumbernya.
-- Jangan menyalin berkas `.locked` ke mesin lain tanpa ikut memindahkan kuncinya.
+- Di lokal, ciphertext di repo terpisah dari kunci DPAPI di vault OS. Agent yang hanya menjelajahi workspace tidak bisa membaca algoritma; tetapi proses yang berjalan sebagai akun Windows yang sama dengan akses penuh ke profil tetap bisa memanggil DPAPI.
+- Di Vercel, `QODER_SEAT_KEY` berada di environment Secret Vercel karena function harus mendekripsi algoritma untuk menjalankan Seat Qoder. Siapa pun yang memiliki akses admin ke project Vercel dapat melihat/mengelola Secret tersebut; GitHub hanya berisi ciphertext.
+- Seat terkunci lokal terikat mesin/akun Windows pembuatnya. Jangan hapus `%LOCALAPPDATA%\QoderBlackjackVault`. Jika vault hilang, berkas `.locked` harus disegel ulang dari sumbernya.
 
 ### Mengganti atau menyegel ulang algoritma
 
@@ -123,6 +125,8 @@ node tools/seal-seat.mjs --force --in qoder-source.js
 # Verifikasi kontrak tanpa membuka plaintext
 npm run verify:seat
 ```
+
+Jika mengganti algoritma dan ingin deploy ke Vercel, perbarui juga Secret `QODER_SEAT_KEY` agar cocok dengan kunci yang dipakai saat menyegel.
 
 Kontrak sumber yang disegel (ekspresi IIFE yang mengembalikan objek):
 
@@ -143,27 +147,62 @@ Kontrak sumber yang disegel (ekspresi IIFE yang mengembalikan objek):
 
 ---
 
+## Arsitektur Vercel
+
+Proyek Vercel: **https://velvet-21-blackjack.vercel.app** (terhubung ke repo GitHub privat `dylanlogbook/velvet-21-blackjack`, branch `main`).
+
+Karena Vercel Functions bersifat stateless, arsitektur diubah agar tidak bergantung pada proses, timer, atau SSE yang hidup terus:
+
+- **Mesin timer-free** — `Table` tidak lagi memakai `setTimeout`. Saat giliran Qoder/dealer dimulai, engine menyimpan `nextActionAt`. Setiap request/poll memanggil `table.advance(now)` untuk memajukan aksi yang sudah jatuh tempo. State internal diserialisasi lewat `toSnapshot()` / `JSON.stringify` dan dipulihkan di instance function mana pun.
+- **Penyimpanan** — lokal: `MemoryStore` (snapshot JSON di memori proses). Vercel: `UpstashStore` (REST ke Upstash Redis, `velvet21:table` + lock `SET NX PX`). Tidak ada SDK tambahan.
+- **API Functions** — folder `api/` (`state.js`, `action.js`, `comp.js`, `health.js`, `round/start.js`, `round/next.js`) memakai handler bersama di `src/api-core.js` lewat adaptor `src/vercel.js`.
+- **Static** — folder `public/` dilayani langsung oleh Vercel.
+- **Klien** — polling adaptif `/api/state`, tanpa EventSource/SSE.
+- **Seat Qoder** — `vercel.json` menyertakan `seats/qoder/qoder-seat.locked` di bundle function; kunci diambil dari Secret `QODER_SEAT_KEY`; Redis Upstash terhubung ke project untuk menyimpan state meja.
+
+Deploy ulang:
+
+```powershell
+vercel link --yes --project velvet-21-blackjack
+vercel --prod
+```
+
+atau cukup push ke branch `main` (integrasi Git Vercel akan membangun deployment production).
+
+Deployment production membutuhkan:
+- Environment Variable `QODER_SEAT_KEY` (Secret, semua environment).
+- Integrasi **Upstash for Redis** (`velvet21-blackjack-kv`) yang mengisi `KV_REST_API_URL` dan `KV_REST_API_TOKEN`.
+
+---
+
 ## Struktur Proyek
 
 ```
-├─ server.js                  HTTP, static, API, SSE
+├─ server.js                  Server lokal: static + API handler + MemoryStore
+├─ vercel.json                Konfigurasi Vercel Functions (include berkas .locked)
+├─ api/                       Vercel Functions: health, state, action, comp, round/start, round/next
 ├─ src/
-│  ├─ blackjack.js            Mesin permainan (shoe, tangan, giliran, dealer, payout, hitungan)
-│  └─ seat-vault.js           Enkripsi, DPAPI, sandbox vm, loader Seat Qoder
+│  ├─ blackjack.js            Mesin timer-free + snapshot (shoe, tangan, giliran, dealer, payout)
+│  ├─ seat-vault.js           Enkripsi, DPAPI, sandbox vm, loader Seat Qoder
+│  ├─ store.js                MemoryStore + UpstashStore (REST Redis + lock)
+│  ├─ api-core.js             Handler API bersama (validasi, health, state, action)
+│  └─ vercel.js               Adaptor Vercel Functions (Node req/res)
 ├─ seats/qoder/
 │  └─ qoder-seat.locked       Ciphertext algoritma Qoder (satu-satunya berkas Seat Qoder)
 ├─ public/
 │  ├─ index.html              Kerangka UI
 │  ├─ styles.css              Desain Velvet 21 + responsif
-│  ├─ app.js                  Render, animasi, kontrol, suara, SSE
+│  ├─ app.js                  Render, animasi, kontrol, suara, polling
 │  └─ favicon.svg
 ├─ tools/
 │  ├─ seal-seat.mjs           Segel sumber menjadi .locked
 │  └─ verify-seat.mjs         Verifikasi kontrak Seat Qoder
 ├─ test/
-│  ├─ engine.test.js          Aturan & payout (28 tes)
-│  ├─ seat-lock.test.js       Enkripsi, tamper, kontrak, isolasi berkas
-│  └─ server.test.js          HTTP, SSE, header keamanan, ronde penuh
+│  ├─ engine.test.js          Aturan, payout, advance timer-free, snapshot (30 tes)
+│  ├─ seat-lock.test.js       Enkripsi, tamper, kontrak, isolasi berkas (6 tes)
+│  ├─ api.test.js             UpstashStore + API stateless dengan Redis tiruan (3 tes)
+│  └─ server.test.js          HTTP, polling, static, header keamanan, ronde penuh (1 tes)
+├─ .env.example               Contoh variabel lingkungan (tanpa nilai rahasia)
 └─ package.json
 ```
 
@@ -171,12 +210,11 @@ Kontrak sumber yang disegel (ekspresi IIFE yang mengembalikan objek):
 
 | Metode | Endpoint | Fungsi |
 | --- | --- | --- |
-| GET | `/api/state` | Snapshot state meja untuk klien |
-| GET | `/api/events` | SSE `event: state` setiap state berubah |
+| GET | `/api/state` | Snapshot state meja; memajukan giliran Qoder/dealer yang sudah jatuh tempo |
 | POST | `/api/round/start` | `{ bet }` — mulai ronde (juga bisa dari fase `settled`) |
 | POST | `/api/action` | `{ action: "hit" \| "stand" \| "double" \| "split" }` |
 | POST | `/api/round/next` | Kembali ke fase taruhan setelah ronde selesai |
 | POST | `/api/comp` | Klaim chip komplimen $500 saat saldo < $5 |
-| GET | `/api/health` | Health check |
+| GET | `/api/health` | Health check + jenis storage (`memory` / `redis`) |
 
 Semua aksi divalidasi ulang di server; klien tidak pernah dipercaya untuk menentukan hasil.

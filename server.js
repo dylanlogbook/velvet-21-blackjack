@@ -4,8 +4,10 @@ import path from 'node:path';
 import process from 'node:process';
 import { fileURLToPath } from 'node:url';
 
-import { Table, GameError } from './src/blackjack.js';
+import { GameError } from './src/blackjack.js';
 import { loadQoderSeat } from './src/seat-vault.js';
+import { createMemoryStore } from './src/store.js';
+import { createApi } from './src/api-core.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const ROOT = path.dirname(__filename);
@@ -47,9 +49,6 @@ const SECURITY_HEADERS = {
   ].join('; '),
 };
 
-const sseClients = new Set();
-let table = null;
-
 function sendJson(res, status, payload) {
   if (res.writableEnded) return;
   const body = JSON.stringify(payload);
@@ -64,17 +63,6 @@ function sendJson(res, status, payload) {
 
 function sendError(res, status, code, message) {
   sendJson(res, status, { error: { code, message } });
-}
-
-function sendEvent(event, data) {
-  const frame = `event: ${event}\ndata: ${JSON.stringify(data)}\n\n`;
-  for (const client of sseClients) {
-    try {
-      client.write(frame);
-    } catch {
-      sseClients.delete(client);
-    }
-  }
 }
 
 function readJsonBody(req) {
@@ -122,25 +110,6 @@ function readJsonBody(req) {
   });
 }
 
-function handleSse(req, res) {
-  res.writeHead(200, {
-    ...SECURITY_HEADERS,
-    'Content-Type': 'text/event-stream; charset=utf-8',
-    'Cache-Control': 'no-cache, no-transform',
-    Connection: 'keep-alive',
-    'X-Accel-Buffering': 'no',
-  });
-  res.write('retry: 1200\n\n');
-  res.write(`event: state\ndata: ${JSON.stringify(table.publicState())}\n\n`);
-  sseClients.add(res);
-  req.on('close', () => {
-    sseClients.delete(res);
-  });
-  res.on('error', () => {
-    sseClients.delete(res);
-  });
-}
-
 function serveStatic(req, res, pathname) {
   if (req.method !== 'GET' && req.method !== 'HEAD') {
     sendError(res, 405, 'METHOD_NOT_ALLOWED', 'Metode tidak diizinkan.');
@@ -176,13 +145,12 @@ function serveStatic(req, res, pathname) {
   }
 
   const ext = path.extname(resolved).toLowerCase();
-  const headers = {
+  res.writeHead(200, {
     ...SECURITY_HEADERS,
     'Content-Type': MIME_TYPES[ext] || 'application/octet-stream',
     'Content-Length': stat.size,
     'Cache-Control': 'no-store',
-  };
-  res.writeHead(200, headers);
+  });
   if (req.method === 'HEAD') {
     res.end();
     return;
@@ -194,42 +162,12 @@ function serveStatic(req, res, pathname) {
   stream.pipe(res);
 }
 
-async function handleApi(req, res, pathname) {
-  if (pathname === '/api/health' && req.method === 'GET') {
-    sendJson(res, 200, { ok: true, aiLoaded: true });
-    return;
-  }
-
-  if (pathname === '/api/state' && req.method === 'GET') {
-    sendJson(res, 200, table.publicState());
-    return;
-  }
-
-  if (pathname === '/api/events' && req.method === 'GET') {
-    handleSse(req, res);
-    return;
-  }
-
-  const postRoutes = new Map([
-    ['/api/round/start', async (body) => table.startRound(body.bet)],
-    ['/api/action', async (body) => table.playerAction(body.action)],
-    ['/api/round/next', async () => table.prepareNextRound()],
-    ['/api/comp', async () => table.grantComp()],
-  ]);
-
-  if (postRoutes.has(pathname)) {
-    if (req.method !== 'POST') {
-      sendError(res, 405, 'METHOD_NOT_ALLOWED', 'Gunakan POST untuk endpoint ini.');
-      return;
-    }
-    const body = await readJsonBody(req);
-    const state = await postRoutes.get(pathname)(body);
-    sendJson(res, 200, state);
-    return;
-  }
-
-  sendError(res, 404, 'NOT_FOUND', 'Endpoint API tidak ditemukan.');
+function readDelay(name, fallback) {
+  const value = Number(process.env[name]);
+  return Number.isFinite(value) && value >= 0 ? value : fallback;
 }
+
+let handleApi = null;
 
 const server = http.createServer(async (req, res) => {
   try {
@@ -237,7 +175,12 @@ const server = http.createServer(async (req, res) => {
     const pathname = url.pathname;
 
     if (pathname === '/api' || pathname.startsWith('/api/')) {
-      await handleApi(req, res, pathname);
+      let body = {};
+      if (req.method !== 'GET' && req.method !== 'HEAD') {
+        body = await readJsonBody(req);
+      }
+      const { status, payload } = await handleApi({ method: req.method, pathname, body });
+      sendJson(res, status, payload);
       return;
     }
 
@@ -253,35 +196,15 @@ const server = http.createServer(async (req, res) => {
   }
 });
 
-const heartbeat = setInterval(() => {
-  for (const client of sseClients) {
-    try {
-      client.write(': ping\n\n');
-    } catch {
-      sseClients.delete(client);
-    }
-  }
-}, 20000);
-
-function shutdown(signal) {
-  clearInterval(heartbeat);
-  if (table) table._clearTimer();
-  for (const client of sseClients) {
-    try {
-      client.end();
-    } catch {
-      // abaikan
-    }
-  }
-  sseClients.clear();
+function shutdown() {
   server.close(() => {
     process.exit(0);
   });
   setTimeout(() => process.exit(0), 1500).unref();
 }
 
-process.on('SIGINT', () => shutdown('SIGINT'));
-process.on('SIGTERM', () => shutdown('SIGTERM'));
+process.on('SIGINT', shutdown);
+process.on('SIGTERM', shutdown);
 
 function start() {
   let seat;
@@ -294,16 +217,12 @@ function start() {
     process.exit(1);
   }
 
-  const readDelay = (name, fallback) => {
-    const value = Number(process.env[name]);
-    return Number.isFinite(value) && value >= 0 ? value : fallback;
-  };
-  table = new Table({
+  const store = createMemoryStore({
     ai: seat,
-    onChange: (state) => sendEvent('state', state),
     aiDelay: readDelay('QODER_DELAY_MS', 900),
     dealerDelay: readDelay('DEALER_DELAY_MS', 700),
   });
+  handleApi = createApi({ store });
 
   server.on('error', (error) => {
     if (error && error.code === 'EADDRINUSE') {
@@ -322,6 +241,7 @@ function start() {
     console.log('  VELVET 21 — Private Blackjack Table');
     console.log(`  Buka di browser : http://${displayHost}:${port}`);
     console.log(`  Seat 01 Kamu · Seat 02 ${seat.name} (${seat.engine}, locked) · Seat 03 & 04 kosong`);
+    console.log('  Mode lokal: state di memori proses, klien polling /api/state');
     console.log('');
   });
 }
