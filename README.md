@@ -6,8 +6,8 @@ Meja blackjack web 4 kursi bergaya klub privat:
 | --- | --- | --- |
 | Seat 01 | **Kamu** | Pemain interaktif |
 | Seat 02 | **Qoder** | Diisi mesin **Q-EDGE** (algoritma terkunci) |
-| Seat 03 | AI lain | **Kosong** — menunggu agent lain |
-| Seat 04 | AI lain | **Kosong** — menunggu agent lain |
+| Seat 03 | **Prisma** | Pemain otomatis: nilai harapan (EV) |
+| Seat 04 | **Claude** | Pemain otomatis: EV + kestabilan hasil |
 
 Tidak ada dependensi npm eksternal. Server, mesin permainan, dan UI berjalan lokal; deployment cloud memakai Vercel Functions + Upstash Redis (REST, tanpa SDK).
 
@@ -24,7 +24,8 @@ npm start
 Buka **http://127.0.0.1:3000**.
 
 ```powershell
-npm test              # 40 tes: mesin, vault, API/Redis mock, dan integrasi server
+npm test              # 55 tes: mesin, Prisma, Claude, vault, API/Redis mock, integrasi server
+node --test test/engine.test.js test/claude-player.test.js  # tanpa vault Qoder
 npm run verify:seat   # verifikasi Seat Qoder terkunci tanpa membuka plaintext
 ```
 
@@ -36,7 +37,7 @@ Di lokal, state disimpan di memori proses (`MemoryStore`) dan klien memakai poll
 | --- | --- | --- |
 | `PORT` | `3000` | Port HTTP lokal (di Vercel diisi otomatis) |
 | `HOST` | `127.0.0.1` | Alamat bind lokal |
-| `QODER_DELAY_MS` | `900` | Jeda giliran Seat Qoder (ms) |
+| `QODER_DELAY_MS` | `900` | Jeda giliran Seat Qoder/Prisma/Claude (ms) |
 | `DEALER_DELAY_MS` | `700` | Jeda tarik kartu dealer (ms) |
 | `QODER_SEAT_KEY` | — | Kunci base64 32 byte; **wajib di Vercel/cloud**, lokal opsional (fallback DPAPI) |
 | `KV_REST_API_URL` | — | URL REST Upstash Redis (diisi integrasi Vercel) |
@@ -55,18 +56,34 @@ Di lokal, state disimpan di memori proses (`MemoryStore`) dan klien memakai poll
 - **Double** pada dua kartu pertama, boleh setelah split (**DAS**); setelah double tangan otomatis stand.
 - **Split** hingga 4 tangan untuk dua kartu bernilai sama (termasuk pasangan 10-value).
 - Split **Ace** hanya mendapat satu kartu per tangan; 21 setelah split bukan blackjack.
-- Kartu **Seat Qoder selalu tertutup** sepanjang ronde — termasuk saat showdown. Browser tidak pernah menerima wajah kartu Qoder; yang terlihat hanya aksi, taruhan, dan totalnya (di kursi & log).
+- Kartu **Seat Qoder selalu tertutup** sepanjang ronde — termasuk saat showdown. Browser tidak pernah menerima wajah kartu Qoder; yang terlihat hanya aksi, taruhan, dan totalnya (di kursi & log). Kartu Prisma (Seat 03) dan Claude (Seat 04) terbuka seperti pemain biasa.
 - Tangan yang mencapai 21 otomatis stand. Tidak ada insurance/surrender.
 - Taruhan kelipatan $5, minimum $5, maksimum $500. Saldo awal tiap pemain $1.000.
-- Jika saldo di bawah $5, pemain bisa mengklaim chip komplimen $500 (Qoder otomatis mendapat modal komplimen dari house).
+- Jika saldo di bawah $5, pemain bisa mengklaim chip komplimen $500 (Qoder, Prisma, dan Claude otomatis mendapat modal komplimen dari house).
 
 ### Urutan & giliran
 
-1. Kamu memasang taruhan, lalu Qoder memilih taruhannya sendiri sebelum kartu dibagikan.
-2. Kartu dibagikan ke Seat 01, Seat 02, dealer, lalu kartu kedua masing-masing dan kartu tertutup dealer. Seat 03 & 04 tidak ikut dibagikan karena kosong.
-3. Giliran pemain berurutan: **Kamu → Qoder → Dealer**.
+1. Kamu memasang taruhan, lalu Qoder memilih taruhannya sendiri; Prisma dan Claude memakai taruhan minimum tetap ($5) sebelum kartu dibagikan.
+2. Kartu dibagikan ke Seat 01, 02, 03, 04, dealer, lalu kartu kedua masing-masing dan kartu tertutup dealer.
+3. Giliran pemain berurutan: **Kamu → Qoder → Prisma → Claude → Dealer**.
 4. Dealer membuka kartu tertutup dan menarik kartu sampai 17 ke atas (jika masih ada tangan non-blackjack yang belum bust).
 5. Pembayaran diselesaikan; saldo, riwayat, dan log diperbarui.
+
+### Pemain Prisma
+
+`src/prisma-player.js` menjalankan Prisma di server. Untuk setiap aksi, Prisma menghitung distribusi hasil dealer dengan asumsi peluang kartu independen dan memperhitungkan peek. Prisma membandingkan nilai harapan hit, stand, dan double yang legal. Pasangan Ace dan 8 di-split jika diizinkan. Taruhannya selalu minimum meja. Pendekatan ini memakai perkiraan peluang dan tidak menjamin hasil. Qoder tetap menggunakan algoritmanya sendiri.
+
+### Pemain Claude
+
+`src/claude-player.js` menjalankan Claude di server, dengan taruhan minimum tetap.
+
+1. Untuk setiap aksi legal (hit, stand, double, split) dihitung distribusi hasil bersih, sehingga didapat nilai harapan (EV) **dan** variansnya.
+2. Aksi yang EV-nya paling jauh 0,02 taruhan di bawah yang terbaik dianggap setara.
+3. Di antara aksi setara, dipilih yang variansnya paling kecil.
+
+Dasarnya: selisih EV sekecil itu hampir tak terasa, sedangkan ayunan saldo terasa. Claude sengaja melepas sedikit EV, jadi pendekatan ini tidak diklaim lebih menguntungkan daripada Prisma. Keputusannya bisa tampak tidak lazim (misalnya hit 12 lawan 4, karena peluang seri menurunkan varians).
+
+Informasi yang dipakai: tangan aktif, upcard dealer, aksi legal, dan kartu terbuka di Seat 01, Seat 03, serta tangan split sendiri. Kartu Qoder, hole card, urutan shoe, dan `runningCount` tidak dipakai. Perhitungan memakai komposisi shoe 6 deck dikurangi kartu terlihat (dianggap tetap selama satu keputusan) dan tidak memodelkan resplit.
 
 ### Kontrol
 
@@ -79,7 +96,7 @@ Di lokal, state disimpan di memori proses (`MemoryStore`) dan klien memakai poll
 | Ronde berikutnya / ulangi taruhan | **Main Lagi** | `Enter` |
 | Ubah taruhan | **Ubah Taruhan** | — |
 
-Fitur UI: animasi pembagian kartu, kartu Qoder tertutup, multiple hand setelah split, indikator giliran & "Qoder berpikir", feed aktivitas, riwayat ronde, meter kedalaman shoe, efek suara WebAudio (bisa dimatikan), dialog aturan, dan layout responsif desktop/tablet/mobile. Klien melakukan polling adaptif: ~320 ms saat Qoder/dealer berpikir, ~1200 ms saat idle.
+Fitur UI: animasi pembagian kartu, kartu Qoder tertutup, multiple hand setelah split, indikator giliran & status berpikir Qoder/Prisma/Claude, feed aktivitas, riwayat ronde, meter kedalaman shoe, efek suara WebAudio (bisa dimatikan), dialog aturan, dan layout responsif desktop/tablet/mobile. Klien melakukan polling adaptif: ~320 ms saat AI/dealer berpikir, ~1200 ms saat idle.
 
 ---
 
@@ -110,6 +127,7 @@ Lapisan pengamanannya:
 - Di lokal, ciphertext di repo terpisah dari kunci DPAPI di vault OS. Agent yang hanya menjelajahi workspace tidak bisa membaca algoritma; tetapi proses yang berjalan sebagai akun Windows yang sama dengan akses penuh ke profil tetap bisa memanggil DPAPI.
 - Di Vercel, `QODER_SEAT_KEY` berada di environment Secret Vercel karena function harus mendekripsi algoritma untuk menjalankan Seat Qoder. Siapa pun yang memiliki akses admin ke project Vercel dapat melihat/mengelola Secret tersebut; GitHub hanya berisi ciphertext.
 - Seat terkunci lokal terikat mesin/akun Windows pembuatnya. Jangan hapus `%LOCALAPPDATA%\QoderBlackjackVault`. Jika vault hilang, berkas `.locked` harus disegel ulang dari sumbernya.
+- Kode Prisma (`src/prisma-player.js`) dan Claude (`src/claude-player.js`) adalah milik seat masing-masing dan tidak dienkripsi; hanya algoritma Qoder yang terkunci.
 
 ### Mengganti atau menyegel ulang algoritma
 
@@ -153,12 +171,13 @@ Proyek Vercel: **https://velvet-21-blackjack.vercel.app** (terhubung ke repo Git
 
 Karena Vercel Functions bersifat stateless, arsitektur diubah agar tidak bergantung pada proses, timer, atau SSE yang hidup terus:
 
-- **Mesin timer-free** — `Table` tidak lagi memakai `setTimeout`. Saat giliran Qoder/dealer dimulai, engine menyimpan `nextActionAt`. Setiap request/poll memanggil `table.advance(now)` untuk memajukan aksi yang sudah jatuh tempo. State internal diserialisasi lewat `toSnapshot()` / `JSON.stringify` dan dipulihkan di instance function mana pun.
+- **Mesin timer-free** — `Table` tidak memakai `setTimeout`. Saat giliran Qoder/Prisma/Claude/dealer dimulai, engine menyimpan `nextActionAt`. Setiap request/poll memanggil `table.advance(now)` untuk memajukan aksi yang sudah jatuh tempo. State internal diserialisasi lewat `toSnapshot()` / `JSON.stringify` dan dipulihkan di instance function mana pun, termasuk status keempat kursi.
 - **Penyimpanan** — lokal: `MemoryStore` (snapshot JSON di memori proses). Vercel: `UpstashStore` (REST ke Upstash Redis, `velvet21:table` + lock `SET NX PX`). Tidak ada SDK tambahan.
-- **API Functions** — folder `api/` (`state.js`, `action.js`, `comp.js`, `health.js`, `round/start.js`, `round/next.js`) memakai handler bersama di `src/api-core.js` lewat adaptor `src/vercel.js`.
+- **API Functions** — folder `api/` (`state.js`, `action.js`, `comp.js`, `health.js`, `round/start.js`, `round/next.js`) memakai handler bersama di `src/api-core.js` lewat adaptor `src/vercel.js`. Adaptor dan `store.js` mendaftarkan Qoder (terkunci), Prisma, dan Claude ke `Table`.
 - **Static** — folder `public/` dilayani langsung oleh Vercel.
 - **Klien** — polling adaptif `/api/state`, tanpa EventSource/SSE.
 - **Seat Qoder** — `vercel.json` menyertakan `seats/qoder/qoder-seat.locked` di bundle function; kunci diambil dari Secret `QODER_SEAT_KEY`; Redis Upstash terhubung ke project untuk menyimpan state meja.
+- **Preset project** — Framework Preset di Vercel di-set ke **Other** agar build memakai `public/` + `api/` (bukan menjalankan `server.js` sebagai root entrypoint).
 
 Deploy ulang:
 
@@ -183,6 +202,8 @@ Deployment production membutuhkan:
 ├─ api/                       Vercel Functions: health, state, action, comp, round/start, round/next
 ├─ src/
 │  ├─ blackjack.js            Mesin timer-free + snapshot (shoe, tangan, giliran, dealer, payout)
+│  ├─ prisma-player.js        Pemain Seat 03 (EV)
+│  ├─ claude-player.js        Pemain Seat 04 (EV + varians minimum)
 │  ├─ seat-vault.js           Enkripsi, DPAPI, sandbox vm, loader Seat Qoder
 │  ├─ store.js                MemoryStore + UpstashStore (REST Redis + lock)
 │  ├─ api-core.js             Handler API bersama (validasi, health, state, action)
@@ -198,7 +219,8 @@ Deployment production membutuhkan:
 │  ├─ seal-seat.mjs           Segel sumber menjadi .locked
 │  └─ verify-seat.mjs         Verifikasi kontrak Seat Qoder
 ├─ test/
-│  ├─ engine.test.js          Aturan, payout, advance timer-free, snapshot (30 tes)
+│  ├─ engine.test.js          Aturan, payout, advance timer-free, snapshot, Prisma (32 tes)
+│  ├─ claude-player.test.js   Keputusan & alur ronde Seat 04 (13 tes)
 │  ├─ seat-lock.test.js       Enkripsi, tamper, kontrak, isolasi berkas (6 tes)
 │  ├─ api.test.js             UpstashStore + API stateless dengan Redis tiruan (3 tes)
 │  └─ server.test.js          HTTP, polling, static, header keamanan, ronde penuh (1 tes)
@@ -210,7 +232,7 @@ Deployment production membutuhkan:
 
 | Metode | Endpoint | Fungsi |
 | --- | --- | --- |
-| GET | `/api/state` | Snapshot state meja; memajukan giliran Qoder/dealer yang sudah jatuh tempo |
+| GET | `/api/state` | Snapshot state meja; memajukan giliran AI/dealer yang sudah jatuh tempo |
 | POST | `/api/round/start` | `{ bet }` — mulai ronde (juga bisa dari fase `settled`) |
 | POST | `/api/action` | `{ action: "hit" \| "stand" \| "double" \| "split" }` |
 | POST | `/api/round/next` | Kembali ke fase taruhan setelah ronde selesai |

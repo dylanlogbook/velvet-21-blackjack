@@ -115,9 +115,9 @@ test('server HTTP, polling, static, keamanan berkas terkunci, dan satu ronde pen
     assert.equal(qoder.name, 'Qoder');
     assert.equal(qoder.engine, 'Q-EDGE');
     assert.equal(qoder.locked, true);
-    assert.equal(state.seats.find((seat) => seat.id === 'ai3').type, 'empty');
-    assert.equal(state.seats.find((seat) => seat.id === 'ai4').type, 'empty');
-    assert.equal(state.seats.find((seat) => seat.id === 'ai3').active, false);
+    assert.equal(state.seats.find((seat) => seat.id === 'ai3').name, 'Prisma');
+    assert.equal(state.seats.find((seat) => seat.id === 'ai4').name, 'Claude');
+    assert.equal(state.seats.find((seat) => seat.id === 'ai4').active, true);
 
     // Endpoint SSE lama sudah tidak ada.
     const oldSse = await fetch(`${base}/api/events`);

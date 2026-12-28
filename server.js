@@ -5,6 +5,8 @@ import process from 'node:process';
 import { fileURLToPath } from 'node:url';
 
 import { GameError } from './src/blackjack.js';
+import { prismaPlayer } from './src/prisma-player.js';
+import { claudePlayer } from './src/claude-player.js';
 import { loadQoderSeat } from './src/seat-vault.js';
 import { createMemoryStore } from './src/store.js';
 import { createApi } from './src/api-core.js';
@@ -219,6 +221,8 @@ function start() {
 
   const store = createMemoryStore({
     ai: seat,
+    prisma: prismaPlayer,
+    claude: claudePlayer,
     aiDelay: readDelay('QODER_DELAY_MS', 900),
     dealerDelay: readDelay('DEALER_DELAY_MS', 700),
   });
@@ -240,7 +244,7 @@ function start() {
     console.log('');
     console.log('  VELVET 21 — Private Blackjack Table');
     console.log(`  Buka di browser : http://${displayHost}:${port}`);
-    console.log(`  Seat 01 Kamu · Seat 02 ${seat.name} (${seat.engine}, locked) · Seat 03 & 04 kosong`);
+    console.log(`  Seat 01 Kamu · Seat 02 ${seat.name} (${seat.engine}, locked) · Seat 03 Prisma · Seat 04 Claude`);
     console.log('  Mode lokal: state di memori proses, klien polling /api/state');
     console.log('');
   });

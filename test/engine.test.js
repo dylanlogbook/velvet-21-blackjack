@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { choosePrismaAction, prismaPlayer } from '../src/prisma-player.js';
 
 import {
   Table,
@@ -71,6 +72,43 @@ function createTable(ai = makeAi(), extra = {}) {
 function seatOf(state, id) {
   return state.seats.find((seat) => seat.id === id);
 }
+
+test('Prisma memilih aksi legal berdasarkan nilai harapan dan pasangan', () => {
+  const decide = (ranks, up, flags = {}) => {
+    const cards = ranks.map((rank) => mkCard(rank));
+    return choosePrismaAction({
+      hand: { cards, ...handValue(cards), isPair: isPair(cards) },
+      dealerUp: mkCard(up), canHit: true, canStand: true,
+      canDouble: true, canSplit: true, ...flags,
+    });
+  };
+  assert.equal(decide(['K', 'Q'], '6'), 'stand');
+  assert.equal(decide(['5', '6'], '6'), 'double');
+  assert.equal(decide(['10', '2'], '10'), 'hit');
+  assert.equal(decide(['A', 'A'], '10'), 'split');
+  assert.equal(decide(['8', '8'], '10', { canSplit: false, canDouble: false }), 'hit');
+  assert.equal(prismaPlayer.decideBet({ minBet: 5 }), 5);
+});
+
+test('Seat 03 bermain setelah Qoder dan menyelesaikan split Ace', async () => {
+  let qoderMoves = 0;
+  const table = createTable(makeAi({ action: () => { qoderMoves += 1; return 'stand'; } }),
+    { prisma: prismaPlayer });
+  rig(table, [
+    ['K'], ['9'], ['A'], ['10'], ['8'], ['7'], ['A'], ['7'], ['10'], ['9'],
+  ]);
+  table.startRound(5);
+  table.playerAction('stand');
+  const state = await waitForPhase(table, 'settled');
+  const prisma = seatOf(state, 'ai3');
+  assert.equal(qoderMoves, 1);
+  assert.equal(prisma.name, 'Prisma');
+  assert.equal(prisma.hands.length, 2);
+  assert.equal(prisma.wager, 10);
+  assert.ok(prisma.hands.every((hand) => hand.cards.length === 2 && hand.status === 'stand'));
+  assert.ok(seatOf(state, 'qoder').hands[0].cards.every((card) => card.hidden));
+  assert.equal(seatOf(state, 'ai4').active, false);
+});
 
 // ------------------------------------------------------------------ unit
 

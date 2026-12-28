@@ -1,4 +1,6 @@
 import { GameError } from './blackjack.js';
+import { prismaPlayer } from './prisma-player.js';
+import { claudePlayer } from './claude-player.js';
 import { loadQoderSeat } from './seat-vault.js';
 import { createUpstashStore } from './store.js';
 import { createApi } from './api-core.js';
@@ -25,6 +27,8 @@ function getApi() {
       const seat = loadQoderSeat();
       const store = createUpstashStore({
         ai: seat,
+        prisma: prismaPlayer,
+        claude: claudePlayer,
         aiDelay: readDelay('QODER_DELAY_MS', 900),
         dealerDelay: readDelay('DEALER_DELAY_MS', 700),
       });

@@ -345,10 +345,10 @@
     dom.resultStrip.innerHTML = '';
 
     if (game.phase === 'betting') {
-      const eyebrow = game.round > 0 ? `RONDE ${game.round + 1} SIAP` : 'MEJA DIBUKA · SEAT 03 & 04 KOSONG';
+      const eyebrow = game.round > 0 ? `RONDE ${game.round + 1} SIAP` : 'MEJA DIBUKA · 4 KURSI';
       const detail = you.bankroll < rules.minBet
         ? 'Saldo di bawah taruhan minimum — klaim chip komplimen di bawah untuk lanjut bermain.'
-        : `Pilih chip di bawah lalu bagikan kartu. Minimum $${rules.minBet}, maksimum $${rules.maxBet}. Dua kursi lain menunggu AI berikutnya.`;
+        : `Pilih chip di bawah lalu bagikan kartu. Minimum $${rules.minBet}, maksimum $${rules.maxBet}.`;
       setCenter(eyebrow, 'Pasang <em>taruhanmu</em>', detail, 'betting');
       return;
     }
@@ -373,6 +373,16 @@
     }
 
     if (game.phase === 'qoder_turn') {
+      if (game.activeSeatId === 'ai4') {
+        setCenter('SEAT 04 · CLAUDE STEADY', 'Claude sedang <em>berpikir</em>',
+          'Claude menimbang nilai harapan dan besarnya ayunan hasil.', 'qoder_turn');
+        return;
+      }
+      if (game.activeSeatId === 'ai3') {
+        setCenter('SEAT 03 · PRISMA EV', 'Prisma sedang <em>berpikir</em>',
+          'Prisma menghitung nilai harapan untuk memilih aksi.', 'qoder_turn');
+        return;
+      }
       setCenter(
         'SEAT 02 · QODER ENGINE',
         'Qoder sedang <em>berpikir</em>',
@@ -499,10 +509,12 @@
       if (seat.id === 'you' && seat.bankroll + 1e-9 < game.rules.minBet) {
         return { text: 'Saldo di bawah minimum', cls: 'seat-status--push' };
       }
-      return { text: seat.id === 'you' ? 'Siap memasang taruhan' : 'Q-EDGE siaga', cls: '' };
+      return { text: seat.id === 'you' ? 'Siap memasang taruhan' : `${seat.engine} siaga`, cls: '' };
     }
     if (game.phase === 'qoder_turn') {
-      return { text: seat.id === 'you' ? 'Menunggu Qoder' : 'Membaca meja', cls: '' };
+      const order = game.seats.map((item) => item.id);
+      const done = order.indexOf(seat.id) < order.indexOf(game.activeSeatId);
+      return { text: done ? 'Selesai' : 'Menunggu giliran', cls: '' };
     }
     if (game.phase === 'dealer_turn') {
       return { text: seat.id === 'you' ? 'Menunggu dealer' : 'Selesai', cls: '' };
@@ -525,7 +537,7 @@
     const isActive = game.activeSeatId === seat.id;
     const isThinking = isActive && game.phase === 'qoder_turn';
     const turnLabel = isActive
-      ? (isThinking ? 'QODER BERPIKIR' : game.phase === 'player_turn' ? 'GILIRANMU' : '')
+      ? (isThinking ? `${esc(seat.name.toUpperCase())} BERPIKIR` : game.phase === 'player_turn' ? 'GILIRANMU' : '')
       : '';
     const classes = [
       'seat',
@@ -539,8 +551,9 @@
     const isHuman = seat.type === 'human';
     const avatar = isHuman
       ? '<span class="avatar avatar--you" aria-hidden="true">K</span>'
+      : seat.id === 'ai4' ? '<span class="avatar avatar--claude" aria-hidden="true">C</span>'
       : `<span class="avatar avatar--qoder" aria-hidden="true">${Q_ICON}</span>`;
-    const nameMarkup = `${esc(seat.name)}${isHuman ? '' : `<span class="lock-chip" title="Algoritma Qoder tersimpan terenkripsi di server">${LOCK_ICON}<span class="lock-text">Terkunci</span></span>`}`;
+    const nameMarkup = `${esc(seat.name)}${seat.id !== 'qoder' ? '' : `<span class="lock-chip" title="Algoritma Qoder tersimpan terenkripsi di server">${LOCK_ICON}<span class="lock-text">Terkunci</span></span>`}`;
     const sub = isHuman ? 'Seat 01 · Player' : `Seat 0${seat.seatNo} · ${seat.engine}`;
 
     let handsHtml;
@@ -702,6 +715,23 @@
     }
 
     if (game.phase === 'qoder_turn') {
+      const thinking = getSeat(game, game.activeSeatId);
+      if (thinking?.id === 'ai4') {
+        dom.dock.innerHTML = `<div class="thinking-panel"><div class="thinking-copy">
+          <span class="dock-label">Seat 04 · Claude Steady</span>
+          <strong>Claude sedang menimbang pilihan</strong>
+          <small>Di antara aksi yang nilainya hampir setara, Claude memilih yang paling stabil.</small>
+        </div></div>`;
+        return;
+      }
+      if (thinking?.id === 'ai3') {
+        dom.dock.innerHTML = `<div class="thinking-panel"><div class="thinking-copy">
+          <span class="dock-label">Seat 03 · Prisma EV</span>
+          <strong>Prisma sedang membaca meja</strong>
+          <small>Prisma memilih aksi berdasarkan nilai harapan.</small>
+        </div></div>`;
+        return;
+      }
       dom.dock.innerHTML = `<div class="thinking-panel">
         <div class="thinking-orb">${Q_ICON}<span class="thinking-ring" aria-hidden="true"></span></div>
         <div class="thinking-copy">

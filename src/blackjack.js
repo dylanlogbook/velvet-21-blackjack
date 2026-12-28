@@ -235,6 +235,8 @@ const defaultAi = {
 export class Table {
   constructor(options = {}) {
     this.ai = options.ai || defaultAi;
+    this.prisma = options.prisma || null;
+    this.claude = options.claude || null;
     this.onChange = typeof options.onChange === 'function' ? options.onChange : () => {};
 
     if (options.snapshot) {
@@ -246,6 +248,16 @@ export class Table {
     this.aiDelay = Number.isFinite(options.aiDelay) ? options.aiDelay : 900;
     this.dealerDelay = Number.isFinite(options.dealerDelay) ? options.dealerDelay : 700;
     this.seats = createSeats(this.ai);
+    for (const [seatId, player] of [['ai3', this.prisma], ['ai4', this.claude]]) {
+      if (!player) continue;
+      Object.assign(this._seat(seatId), {
+        name: player.name,
+        engine: player.engine,
+        type: 'ai',
+        active: true,
+        bankroll: this.rules.startBankroll,
+      });
+    }
     this.phase = 'betting';
     this.round = 0;
     this.activeSeatId = null;
@@ -586,6 +598,20 @@ export class Table {
     qoder.wager = qBet;
     qoder.bankroll = roundMoney(qoder.bankroll - qBet);
 
+    for (const [seatId, player] of [['ai3', this.prisma], ['ai4', this.claude]]) {
+      if (!player) continue;
+      const seat = this._seat(seatId);
+      if (seat.bankroll < this.rules.minBet) {
+        seat.bankroll = roundMoney(seat.bankroll + this.rules.compAmount);
+      }
+      const aiBet = normalizeAiBet(player.decideBet({ minBet: this.rules.minBet }), seat.bankroll, this.rules);
+      seat.lastBet = aiBet;
+      seat.bet = aiBet;
+      seat.wager = aiBet;
+      seat.bankroll = roundMoney(seat.bankroll - aiBet);
+      this._log(`${seat.name}: Taruhan $${formatMoney(aiBet)}.`, 'ai', seat.id);
+    }
+
     const activeSeats = this.seats.filter((seat) => seat.active);
 
     for (const seat of activeSeats) {
@@ -719,6 +745,15 @@ export class Table {
     };
   }
 
+  /** Kartu terbuka di kursi lain dan tangan lain: tanpa Qoder, upcard, dan hole card. */
+  _cardsSeenBy(activeHand) {
+    return this.seats
+      .filter((seat) => seat.id !== 'qoder')
+      .flatMap((seat) => seat.hands)
+      .filter((hand) => hand !== activeHand)
+      .flatMap((hand) => hand.cards.map((card) => ({ rank: card.rank, value: card.value })));
+  }
+
   _fallbackAiAction(seat, hand, legal) {
     const value = handValue(hand.cards);
     if (legal.hit && (value.total < 17 || (value.soft && value.total < 18))) return 'hit';
@@ -727,7 +762,8 @@ export class Table {
 
   _runAiMove(at = Date.now()) {
     if (this.phase !== 'qoder_turn') return;
-    const seat = this._seat('qoder');
+    const seat = this._seat(this.activeSeatId);
+    const player = { ai3: this.prisma, ai4: this.claude }[seat?.id] ?? this.ai;
     const hand = seat?.hands?.[this.activeHandIndex];
     if (!seat || !hand) {
       this._finishSeat(seat || this._seat('you'), at);
@@ -735,9 +771,14 @@ export class Table {
     }
     const legal = this._legalActions(seat, hand);
     const context = this._aiActionContext(seat, hand, legal);
+    if (seat.id === 'ai4') {
+      // runningCount ikut menghitung kartu tertutup Qoder, jadi tidak diberikan ke Claude.
+      delete context.runningCount;
+      context.seenCards = this._cardsSeenBy(hand);
+    }
     let chosen = null;
     try {
-      chosen = normalizeAiAction(this.ai.decideAction(context));
+      chosen = normalizeAiAction(player.decideAction(context));
     } catch {
       chosen = null;
     }
@@ -748,7 +789,7 @@ export class Table {
       this._applyAction(seat, chosen, at);
     } catch {
       hand.status = 'stand';
-      this._log('Qoder: Stand (aksi cadangan).', 'ai', 'qoder');
+      this._log(`${seat.name}: Stand (aksi cadangan).`, 'ai', seat.id);
       this._advanceSeat(seat, at);
     }
   }

@@ -4,8 +4,16 @@ import { Table, GameError } from './blackjack.js';
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
-function makeTableFactory({ ai, aiDelay, dealerDelay, now }) {
-  return (snapshot) => new Table({ ai, snapshot, aiDelay, dealerDelay, now });
+function makeTableFactory({ ai, prisma, claude, aiDelay, dealerDelay, now }) {
+  return (snapshot) => new Table({
+    ai,
+    prisma: prisma || null,
+    claude: claude || null,
+    snapshot,
+    aiDelay,
+    dealerDelay,
+    now,
+  });
 }
 
 /**
