@@ -6,7 +6,7 @@ Meja blackjack web 4 kursi bergaya klub privat:
 | --- | --- | --- |
 | Seat 01 | **Kamu** | Pemain interaktif |
 | Seat 02 | **Qoder** | Diisi mesin **Q-EDGE** (algoritma terkunci) |
-| Seat 03 | AI lain | **Kosong** — menunggu agent lain |
+| Seat 03 | **Prisma** | Pemain otomatis dengan algoritma nilai harapan |
 | Seat 04 | AI lain | **Kosong** — menunggu agent lain |
 
 Tidak ada dependensi npm eksternal. Server, mesin permainan, dan UI semuanya berjalan lokal.
@@ -59,11 +59,20 @@ State meja disimpan di memori proses. Restart server = sesi baru.
 
 ### Urutan & giliran
 
-1. Kamu memasang taruhan, lalu Qoder memilih taruhannya sendiri sebelum kartu dibagikan.
-2. Kartu dibagikan ke Seat 01, Seat 02, dealer, lalu kartu kedua masing-masing dan kartu tertutup dealer. Seat 03 & 04 tidak ikut dibagikan karena kosong.
-3. Giliran pemain berurutan: **Kamu → Qoder → Dealer**.
+1. Kamu memasang taruhan, lalu Qoder dan Prisma memilih taruhan sebelum kartu dibagikan. Prisma memakai taruhan minimum tetap.
+2. Kartu dibagikan ke Seat 01, 02, 03, dealer, lalu kartu kedua masing-masing dan kartu tertutup dealer. Seat 04 tetap kosong.
+3. Giliran pemain berurutan: **Kamu → Qoder → Prisma → Dealer**.
 4. Dealer membuka kartu tertutup dan menarik kartu sampai 17 ke atas (jika masih ada tangan non-blackjack yang belum bust).
 5. Pembayaran diselesaikan; saldo, riwayat, dan log diperbarui.
+
+### Pemain Prisma
+
+`src/prisma-player.js` menjalankan Prisma di server. Untuk setiap aksi, Prisma
+menghitung distribusi hasil dealer dengan asumsi peluang kartu independen dan
+memperhitungkan peek. Prisma membandingkan nilai harapan hit, stand, dan double
+yang legal. Pasangan Ace dan 8 di-split jika diizinkan. Taruhannya selalu
+minimum meja. Pendekatan ini memakai perkiraan peluang dan tidak menjamin hasil.
+Qoder tetap menggunakan algoritmanya sendiri.
 
 ### Kontrol
 

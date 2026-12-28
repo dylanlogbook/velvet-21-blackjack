@@ -236,11 +236,21 @@ export class Table {
   constructor(options = {}) {
     this.rules = { ...RULES, ...(options.rules || {}) };
     this.ai = options.ai || defaultAi;
+    this.prisma = options.prisma || null;
     this.aiDelay = Number.isFinite(options.aiDelay) ? options.aiDelay : 900;
     this.dealerDelay = Number.isFinite(options.dealerDelay) ? options.dealerDelay : 700;
     this.onChange = typeof options.onChange === 'function' ? options.onChange : () => {};
 
     this.seats = createSeats(this.ai);
+    if (this.prisma) {
+      Object.assign(this._seat('ai3'), {
+        name: this.prisma.name,
+        engine: this.prisma.engine,
+        type: 'ai',
+        active: true,
+        bankroll: this.rules.startBankroll,
+      });
+    }
     this.phase = 'betting';
     this.round = 0;
     this.activeSeatId = null;
@@ -537,6 +547,19 @@ export class Table {
     qoder.wager = qBet;
     qoder.bankroll = roundMoney(qoder.bankroll - qBet);
 
+    if (this.prisma) {
+      const seat = this._seat('ai3');
+      if (seat.bankroll < this.rules.minBet) {
+        seat.bankroll = roundMoney(seat.bankroll + this.rules.compAmount);
+      }
+      const aiBet = normalizeAiBet(this.prisma.decideBet({ minBet: this.rules.minBet }), seat.bankroll, this.rules);
+      seat.lastBet = aiBet;
+      seat.bet = aiBet;
+      seat.wager = aiBet;
+      seat.bankroll = roundMoney(seat.bankroll - aiBet);
+      this._log(`${seat.name}: Taruhan $${formatMoney(aiBet)}.`, 'ai', seat.id);
+    }
+
     const activeSeats = this.seats.filter((seat) => seat.active);
 
     for (const seat of activeSeats) {
@@ -686,7 +709,8 @@ export class Table {
 
   _runAiMove() {
     if (this.phase !== 'qoder_turn') return;
-    const seat = this._seat('qoder');
+    const seat = this._seat(this.activeSeatId);
+    const player = seat?.id === 'ai3' ? this.prisma : this.ai;
     const hand = seat?.hands?.[this.activeHandIndex];
     if (!seat || !hand) {
       this._finishSeat(seat || this._seat('you'));
@@ -696,7 +720,7 @@ export class Table {
     const context = this._aiActionContext(seat, hand, legal);
     let chosen = null;
     try {
-      chosen = normalizeAiAction(this.ai.decideAction(context));
+      chosen = normalizeAiAction(player.decideAction(context));
     } catch {
       chosen = null;
     }
@@ -707,7 +731,7 @@ export class Table {
       this._applyAction(seat, chosen);
     } catch {
       hand.status = 'stand';
-      this._log('Qoder: Stand (aksi cadangan).', 'ai', 'qoder');
+      this._log(`${seat.name}: Stand (aksi cadangan).`, 'ai', seat.id);
       this._advanceSeat(seat);
     }
   }
